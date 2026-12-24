@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">सहयोगी साथी</string>
+    <string name="accessibility_service_description">सहयोगी साथीले स्क्रिनमा भएका बटन र अक्षरहरू पढेर तपाईंलाई नेपालीमा सिकाउँछ र सही बटनमा गोलो घेरा देखाउँछ। तपाईंको अनुमति बिना कुनै काम गर्दैन। (Sahayogi Sathi reads visible screen buttons to highlight and teach you step by step in Nepali. It never acts without your consent.)</string>
+</resources>
