@@ -58,4 +58,23 @@
     <string name="guide_preset_kevin">Kevin</string>
     <string name="guide_preset_mom">Mom</string>
     <string name="guide_preset_alex">Alex</string>
+    <string name="contacts_permission_title">Match your spoken name</string>
+    <string name="contacts_permission_reason">Allow access to match the name you say with a saved contact. Your contacts stay on this device.</string>
+    <string name="contacts_permission_allow">Allow contact matching</string>
+    <string name="contacts_permission_not_now">Not now</string>
+    <string name="contact_confirmation_title">Confirm contact</string>
+    <string name="contact_confirmation_message">Do you want to call %1$s?</string>
+    <string name="contact_confirmation_yes">Yes, this person</string>
+    <string name="contact_confirmation_no">No, choose again</string>
+    <string name="contact_choice_question">Which one do you want to call?</string>
+    <string name="contact_choice_prompt">Say the name, first, second or third.</string>
+    <string name="contact_choice_feedback">I did not recognize that choice. Say the name or say first, second or third.</string>
+    <string name="contact_choice_top_notice">Showing the %1$d closest matches.</string>
+    <string name="contact_none_of_these">None of these — say or type the name</string>
+    <string name="contact_matching">Checking your contacts on this device…</string>
+    <string name="contact_no_match">I could not find a close match for “%1$s”. Say the name again or type it.</string>
+    <string name="contact_try_again">Okay. Say the right name again or type it.</string>
+    <string name="contact_match_error">I could not read your contacts. You can type the name or try again.</string>
+    <string name="contact_permission_denied">Contacts access was not granted. You can keep using the name you said or type a name.</string>
+    <string name="contact_number_ending">Number ending in %1$s</string>
 </resources>

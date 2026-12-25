@@ -4,6 +4,10 @@
 
 The guidance flow reads the visible UI hierarchy, speaks calm step-by-step instructions in English, highlights relevant controls, and follows a deterministic local rule engine. An LLM is used only for deviation recovery. If no API key is configured or a request fails, the app uses local fallback guidance.
 
+## On-device contact matching
+
+When a spoken name is matched against saved contacts, the app requests Contacts permission on demand and reads phone contacts locally. A single likely match requires confirmation; ambiguous matches show up to three choices that can be selected by name or ordinal, or bypassed by typing. Contact records and candidate lists stay on the device; only the confirmed display name is used by the existing guided-call flow. If permission is declined, spoken-name and manual-entry behavior remain available.
+
 ## Primary demo scenario (guided mode)
 
 Goal: *"I want to call my grandson Kevin on WhatsApp."*
@@ -27,7 +31,7 @@ If at step 3 the user opens **Facebook** (`com.facebook.katana`), the Rule Engin
 
 ## Current status
 
-The app includes the Home and Settings screens, accessibility guidance, speech input/output, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 13 local unit tests pass. Home and Settings were inspected on-device during development; the latest layout edits were visually checked in Compose previews at 360 x 804 dp. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
+The app includes the Home and Settings screens, accessibility guidance, speech input/output, on-device contact matching, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 30 local unit tests pass. Home and Settings were inspected on-device during development; the latest layout edits were visually checked in Compose previews at 360 x 804 dp. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
 
 ## Stack
 

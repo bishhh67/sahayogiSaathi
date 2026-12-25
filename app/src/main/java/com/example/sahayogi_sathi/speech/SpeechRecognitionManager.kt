@@ -25,8 +25,11 @@ enum class SpeechRecognitionError {
 data class SpeechRecognitionUiState(
     val isListening: Boolean = false,
     val recognizedText: String? = null,
+    val alternatives: List<String> = emptyList(),
     val error: SpeechRecognitionError? = null,
 )
+
+private const val MAX_RECOGNITION_ALTERNATIVES = 5
 
 /**
  * Owns a one-shot English speech recognition session for the guided goal input.
@@ -69,6 +72,7 @@ class SpeechRecognitionManager(context: Context) {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, Locale.US.toLanguageTag())
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, MAX_RECOGNITION_ALTERNATIVES)
                     putExtra(RecognizerIntent.EXTRA_PROMPT, prompt)
                 },
             )
@@ -124,16 +128,21 @@ class SpeechRecognitionManager(context: Context) {
         }
 
         override fun onResults(results: Bundle?) {
-            val recognizedText = results
+            val alternatives = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+                ?.map(String::trim)
+                ?.filter(String::isNotEmpty)
+                ?.distinct()
+                .orEmpty()
+            val recognizedText = alternatives.firstOrNull()
 
             _state.value = if (recognizedText == null) {
                 SpeechRecognitionUiState(error = SpeechRecognitionError.NO_MATCH)
             } else {
-                SpeechRecognitionUiState(recognizedText = recognizedText)
+                SpeechRecognitionUiState(
+                    recognizedText = recognizedText,
+                    alternatives = alternatives,
+                )
             }
         }
 

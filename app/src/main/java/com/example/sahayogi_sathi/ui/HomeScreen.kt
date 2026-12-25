@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -37,6 +38,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.sahayogi_sathi.R
+import com.example.sahayogi_sathi.contacts.ContactResolutionState
+import com.example.sahayogi_sathi.contacts.PhoneContact
 import com.example.sahayogi_sathi.engine.GuideSessionState
 import com.example.sahayogi_sathi.ui.theme.SathiNeededRed
 import com.example.sahayogi_sathi.ui.theme.SathiNeededRedContainer
@@ -48,16 +51,25 @@ fun HomeScreen(
     isServiceConnected: Boolean,
     isListening: Boolean,
     voiceStatusText: String?,
+    contactResolution: ContactResolutionState,
+    contactMatchMessage: String?,
     onContactNameChange: (String) -> Unit,
     onVoiceInput: () -> Unit,
     onSelectContactPreset: (String) -> Unit,
+    onConfirmContact: () -> Unit,
+    onChooseContact: (PhoneContact) -> Unit,
+    onRejectContact: () -> Unit,
     onStartGuidedCall: () -> Unit,
     onRepeatInstruction: () -> Unit,
     onStopGuidance: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val micContentDescription = stringResource(
-        if (isListening) R.string.guide_stop_listening else R.string.home_mic_content_description,
+        when {
+            isListening -> R.string.guide_stop_listening
+            contactResolution is ContactResolutionState.Choosing -> R.string.contact_choice_prompt
+            else -> R.string.home_mic_content_description
+        },
     )
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { contentPadding ->
         Box(
@@ -98,6 +110,8 @@ fun HomeScreen(
 
                 Button(
                     onClick = onVoiceInput,
+                    enabled = contactResolution != ContactResolutionState.Loading &&
+                        contactResolution !is ContactResolutionState.Confirming,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 84.dp)
@@ -139,6 +153,7 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = contactName,
                     onValueChange = onContactNameChange,
+                    enabled = contactResolution != ContactResolutionState.Loading,
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.fillMaxWidth(),
@@ -146,6 +161,33 @@ fun HomeScreen(
                     label = { Text(stringResource(R.string.guide_contact_label)) },
                     placeholder = { Text(stringResource(R.string.guide_contact_default)) },
                 )
+
+                when (val resolution = contactResolution) {
+                    ContactResolutionState.Loading -> Text(
+                        text = stringResource(R.string.contact_matching),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    is ContactResolutionState.Choosing -> ContactChoiceCard(
+                        resolution = resolution,
+                        onChooseContact = onChooseContact,
+                        onRejectContact = onRejectContact,
+                    )
+                    is ContactResolutionState.NoMatch,
+                    is ContactResolutionState.Failed -> contactMatchMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    else -> contactMatchMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -164,6 +206,7 @@ fun HomeScreen(
                         ).forEach { presetId ->
                             val preset = stringResource(presetId)
                             AssistChip(
+                                enabled = contactResolution != ContactResolutionState.Loading,
                                 onClick = { onSelectContactPreset(preset) },
                                 modifier = Modifier.heightIn(min = 56.dp),
                                 label = {
@@ -179,7 +222,9 @@ fun HomeScreen(
 
                 Button(
                     onClick = onStartGuidedCall,
-                    enabled = isServiceConnected && contactName.isNotBlank(),
+                    enabled = isServiceConnected &&
+                        contactName.isNotBlank() &&
+                        contactResolution == ContactResolutionState.Idle,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -200,6 +245,115 @@ fun HomeScreen(
                         onStopGuidance = onStopGuidance,
                     )
                 }
+            }
+            (contactResolution as? ContactResolutionState.Confirming)?.let { confirmation ->
+                AlertDialog(
+                    onDismissRequest = onRejectContact,
+                    title = { Text(stringResource(R.string.contact_confirmation_title)) },
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.contact_confirmation_message,
+                                confirmation.contact.displayName,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = onConfirmContact) {
+                            Text(stringResource(R.string.contact_confirmation_yes))
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = onRejectContact) {
+                            Text(stringResource(R.string.contact_confirmation_no))
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContactChoiceCard(
+    resolution: ContactResolutionState.Choosing,
+    onChooseContact: (PhoneContact) -> Unit,
+    onRejectContact: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.contact_choice_question),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            resolution.contacts.forEach { contact ->
+                Button(
+                    onClick = { onChooseContact(contact) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = contact.displayName.firstOrNull(Char::isLetterOrDigit)
+                                ?.uppercase()
+                                ?: "?",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Column {
+                            Text(
+                                text = contact.displayName,
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            val phoneEnding = contact.phoneNumber
+                                .filter(Char::isDigit)
+                                .takeLast(4)
+                            if (phoneEnding.isNotBlank()) {
+                                Text(
+                                    text = stringResource(R.string.contact_number_ending, phoneEnding),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (resolution.totalCount > resolution.contacts.size) {
+                Text(
+                    text = stringResource(
+                        R.string.contact_choice_top_notice,
+                        resolution.contacts.size,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            resolution.feedback?.let { feedback ->
+                Text(
+                    text = feedback,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            androidx.compose.material3.OutlinedButton(
+                onClick = onRejectContact,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.contact_none_of_these),
+                    style = MaterialTheme.typography.titleMedium,
+                )
             }
         }
     }

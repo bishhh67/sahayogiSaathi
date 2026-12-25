@@ -1,0 +1,231 @@
+package com.example.sahayogi_sathi.contacts
+
+import java.text.Normalizer
+import java.util.Locale
+
+data class PhoneContact(
+    val id: Long,
+    val displayName: String,
+    val phoneNumber: String,
+)
+
+sealed interface ContactMatchResult {
+    data object NoMatch : ContactMatchResult
+
+    data class Unique(
+        val contact: PhoneContact,
+    ) : ContactMatchResult
+
+    data class Multiple(
+        val contacts: List<PhoneContact>,
+        val totalCount: Int,
+    ) : ContactMatchResult
+}
+
+sealed interface ContactResolutionState {
+    data object Idle : ContactResolutionState
+    data object Loading : ContactResolutionState
+
+    data class Confirming(
+        val contact: PhoneContact,
+    ) : ContactResolutionState
+
+    data class Choosing(
+        val contacts: List<PhoneContact>,
+        val totalCount: Int,
+        val feedback: String? = null,
+    ) : ContactResolutionState
+
+    data class NoMatch(
+        val spokenName: String,
+    ) : ContactResolutionState
+
+    data class Failed(
+        val message: String,
+    ) : ContactResolutionState
+}
+
+object ContactMatcher {
+
+    fun match(
+        spokenNames: List<String>,
+        contacts: List<PhoneContact>,
+    ): ContactMatchResult {
+        val queries = spokenNames.map(::normalizeName).filter(String::isNotBlank).distinct()
+        if (queries.isEmpty()) return ContactMatchResult.NoMatch
+
+        val ranked = contacts.mapNotNull { contact ->
+            val name = normalizeName(contact.displayName)
+            if (name.isBlank()) return@mapNotNull null
+            val score = queries.maxOf { scoreName(it, name) }
+            if (score < MIN_MATCH_SCORE) null else RankedContact(contact, score)
+        }
+        if (ranked.isEmpty()) return ContactMatchResult.NoMatch
+
+        val topScore = ranked.maxOf { it.score }
+        val likely = ranked
+            .filter { topScore - it.score <= AMBIGUITY_SCORE_GAP }
+            .sortedWith(compareByDescending<RankedContact> { it.score }.thenBy { it.contact.displayName })
+        return if (likely.size == 1) {
+            ContactMatchResult.Unique(likely.single().contact)
+        } else {
+            ContactMatchResult.Multiple(
+                contacts = likely.take(MAX_CHOICES).map { it.contact },
+                totalCount = likely.size,
+            )
+        }
+    }
+
+    fun selectFromSpeech(
+        alternatives: List<String>,
+        choices: List<PhoneContact>,
+    ): PhoneContact? {
+        if (choices.isEmpty()) return null
+        val resolutions = alternatives.flatMap { alternative ->
+            val normalized = normalizeName(alternative)
+            if (normalized.isBlank()) return@flatMap emptyList()
+
+            val ordinal = ordinalChoice(normalized)
+            if (ordinal != null) {
+                val choice = choices.getOrNull(ordinal)
+                return@flatMap choice?.let { listOf(it to ORDINAL_CHOICE_SCORE) }.orEmpty()
+            }
+
+            choices.mapNotNull { choice ->
+                val score = scoreName(normalized, normalizeName(choice.displayName))
+                if (score >= MIN_MATCH_SCORE) choice to score else null
+            }
+        }
+        val bestScore = resolutions.maxOfOrNull { it.second } ?: return null
+        return resolutions
+            .filter { bestScore - it.second <= AMBIGUITY_SCORE_GAP }
+            .map { it.first }
+            .distinctBy { it.id }
+            .singleOrNull()
+    }
+
+    private fun scoreName(query: String, contactName: String): Int {
+        if (query.replace(" ", "") == contactName.replace(" ", "")) return EXACT_NAME_SCORE
+
+        val queryTokens = query.split(' ').filter(String::isNotBlank)
+        val contactTokens = contactName.split(' ').filter(String::isNotBlank)
+        if (queryTokens.isEmpty() || contactTokens.isEmpty()) return 0
+
+        val tokenScores = queryTokens.map { queryToken ->
+            contactTokens.maxOf { contactToken -> scoreToken(queryToken, contactToken) }
+        }
+        if (queryTokens.size == 1 && tokenScores.single() == EXACT_TOKEN_SCORE) {
+            return PARTIAL_NAME_SCORE
+        }
+        if (tokenScores.all { it == EXACT_TOKEN_SCORE }) return ALL_TOKENS_SCORE
+
+        val matchedTokens = tokenScores.count { it >= MIN_TOKEN_SCORE }
+        if (matchedTokens == 0) return 0
+        return (tokenScores.sum() / queryTokens.size) * matchedTokens / queryTokens.size
+    }
+
+    private fun scoreToken(query: String, contactToken: String): Int {
+        if (query == contactToken) return EXACT_TOKEN_SCORE
+        if (query.length < MIN_PHONETIC_TOKEN_LENGTH ||
+            contactToken.length < MIN_PHONETIC_TOKEN_LENGTH
+        ) {
+            return 0
+        }
+        if (soundex(query) == soundex(contactToken)) return PHONETIC_MATCH_SCORE
+
+        val distance = editDistance(query, contactToken)
+        val allowedDistance = when (minOf(query.length, contactToken.length)) {
+            in 0..4 -> 1
+            in 5..8 -> 2
+            else -> 3
+        }
+        return if (distance in 1..allowedDistance) {
+            SPELLING_MATCH_SCORE - ((distance - 1) * SPELLING_DISTANCE_PENALTY)
+        } else {
+            0
+        }
+    }
+
+    private fun normalizeName(value: String): String =
+        Normalizer.normalize(value, Normalizer.Form.NFD)
+            .replace(DIACRITICS, "")
+            .lowercase(Locale.ROOT)
+            .replace(NON_NAME_CHARACTERS, " ")
+            .trim()
+            .replace(MULTIPLE_SPACES, " ")
+
+    private fun soundex(value: String): String {
+        val letters = value.filter { it in 'a'..'z' }
+        if (letters.isEmpty()) return ""
+
+        val result = StringBuilder().append(letters.first().uppercaseChar())
+        var previousCode = soundexCode(letters.first())
+        for (letter in letters.drop(1)) {
+            val code = soundexCode(letter)
+            if (code != '0' && code != previousCode) result.append(code)
+            if (letter !in SILENT_SOUNDEX_LETTERS) previousCode = code
+            if (result.length == SOUNDEX_LENGTH) break
+        }
+        while (result.length < SOUNDEX_LENGTH) result.append('0')
+        return result.toString()
+    }
+
+    private fun soundexCode(letter: Char): Char = when (letter) {
+        'b', 'f', 'p', 'v' -> '1'
+        'c', 'g', 'j', 'k', 'q', 's', 'x', 'z' -> '2'
+        'd', 't' -> '3'
+        'l' -> '4'
+        'm', 'n' -> '5'
+        'r' -> '6'
+        else -> '0'
+    }
+
+    private fun editDistance(left: String, right: String): Int {
+        var previous = IntArray(right.length + 1) { it }
+        for (leftIndex in left.indices) {
+            val current = IntArray(right.length + 1)
+            current[0] = leftIndex + 1
+            for (rightIndex in right.indices) {
+                val substitutionCost = if (left[leftIndex] == right[rightIndex]) 0 else 1
+                current[rightIndex + 1] = minOf(
+                    current[rightIndex] + 1,
+                    previous[rightIndex + 1] + 1,
+                    previous[rightIndex] + substitutionCost,
+                )
+            }
+            previous = current
+        }
+        return previous[right.length]
+    }
+
+    private fun ordinalChoice(value: String): Int? = when (value) {
+        "first", "1", "one", "number one", "option one", "the first" -> 0
+        "second", "2", "two", "number two", "option two", "the second" -> 1
+        "third", "3", "three", "number three", "option three", "the third" -> 2
+        else -> null
+    }
+
+    private data class RankedContact(
+        val contact: PhoneContact,
+        val score: Int,
+    )
+
+    private const val MAX_CHOICES = 3
+    private const val MIN_MATCH_SCORE = 70
+    private const val AMBIGUITY_SCORE_GAP = 12
+    private const val MIN_PHONETIC_TOKEN_LENGTH = 3
+    private const val SOUNDEX_LENGTH = 4
+    private const val EXACT_NAME_SCORE = 100
+    private const val ALL_TOKENS_SCORE = 96
+    private const val PARTIAL_NAME_SCORE = 95
+    private const val EXACT_TOKEN_SCORE = 100
+    private const val PHONETIC_MATCH_SCORE = 84
+    private const val SPELLING_MATCH_SCORE = 88
+    private const val SPELLING_DISTANCE_PENALTY = 8
+    private const val MIN_TOKEN_SCORE = 70
+    private const val ORDINAL_CHOICE_SCORE = 120
+    private val DIACRITICS = Regex("\\p{M}+")
+    private val NON_NAME_CHARACTERS = Regex("[^\\p{L}\\p{N}]+")
+    private val MULTIPLE_SPACES = Regex("\\s+")
+    private val SILENT_SOUNDEX_LETTERS = setOf('h', 'w')
+}

@@ -1,14 +1,19 @@
 package com.example.sahayogi_sathi
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -25,6 +31,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.sahayogi_sathi.accessibility.SathiAccessibilityService
+import com.example.sahayogi_sathi.contacts.ContactMatchResult
+import com.example.sahayogi_sathi.contacts.ContactMatcher
+import com.example.sahayogi_sathi.contacts.ContactResolutionState
+import com.example.sahayogi_sathi.contacts.DeviceContactsRepository
+import com.example.sahayogi_sathi.contacts.PhoneContact
 import com.example.sahayogi_sathi.engine.GuideOrchestrator
 import com.example.sahayogi_sathi.speech.SpeechRecognitionError
 import com.example.sahayogi_sathi.speech.SpeechRecognitionManager
@@ -34,6 +45,12 @@ import com.example.sahayogi_sathi.ui.HomeScreen
 import com.example.sahayogi_sathi.ui.SettingsScreen
 import com.example.sahayogi_sathi.ui.theme.Sahayogi_sathiTheme
 import com.example.sahayogi_sathi.utils.MiuiPermissionHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+private const val TAG = "SahayogiMain"
+private const val CONTACT_PREFERENCES = "contact_matching"
+private const val CONTACT_PERMISSION_ATTEMPTED_KEY = "permission_attempted"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,10 +73,21 @@ fun SahayogiSetupScreen() {
     val ttsManager = remember(context) { TtsManager(context) }
     val speechRecognitionManager = remember(context) { SpeechRecognitionManager(context) }
     val speechRecognitionState by speechRecognitionManager.state.collectAsState()
+    val coroutineScope = rememberCoroutineScope()
+    val contactsPreferences = remember(context) {
+        context.getSharedPreferences(CONTACT_PREFERENCES, Context.MODE_PRIVATE)
+    }
 
     var showingSettings by rememberSaveable { mutableStateOf(false) }
     var contactName by rememberSaveable { mutableStateOf("Kevin") }
     var voicePermissionError by remember { mutableStateOf<String?>(null) }
+    var contactMatchMessage by remember { mutableStateOf<String?>(null) }
+    var contactResolution by remember { mutableStateOf<ContactResolutionState>(ContactResolutionState.Idle) }
+    var pendingSpokenNames by remember { mutableStateOf(emptyList<String>()) }
+    var showingContactsPermissionRationale by remember { mutableStateOf(false) }
+    var contactsPermissionAttempted by rememberSaveable {
+        mutableStateOf(contactsPreferences.getBoolean(CONTACT_PERMISSION_ATTEMPTED_KEY, false))
+    }
     var permissionStatus by remember(isServiceConnected) {
         mutableStateOf(MiuiPermissionHelper.getPermissionStatus(context))
     }
@@ -96,21 +124,164 @@ fun SahayogiSetupScreen() {
 
     val microphonePermissionDeniedText = stringResource(R.string.guide_voice_permission_denied)
     val voicePrompt = stringResource(R.string.guide_voice_prompt)
+    val contactChoicePrompt = stringResource(R.string.contact_choice_prompt)
+    val contactPermissionDeniedText = stringResource(R.string.contact_permission_denied)
+    val contactMatchErrorText = stringResource(R.string.contact_match_error)
+    val contactChoiceFeedbackText = stringResource(R.string.contact_choice_feedback)
+
+    fun markContactsPermissionAttempted() {
+        contactsPermissionAttempted = true
+        contactsPreferences.edit()
+            .putBoolean(CONTACT_PERMISSION_ATTEMPTED_KEY, true)
+            .apply()
+    }
+
+    fun useExistingNameBehavior(names: List<String>, message: String?) {
+        contactName = names.firstOrNull().orEmpty()
+        contactResolution = ContactResolutionState.Idle
+        contactMatchMessage = message
+        if (!message.isNullOrBlank()) ttsManager.speak(message)
+    }
+
+    fun acceptContact(contact: PhoneContact) {
+        contactName = contact.displayName
+        contactResolution = ContactResolutionState.Idle
+        contactMatchMessage = null
+    }
+
+    fun showNoContactMatch(spokenName: String) {
+        contactName = ""
+        contactResolution = ContactResolutionState.NoMatch(spokenName)
+        contactMatchMessage = context.getString(R.string.contact_no_match, spokenName)
+        ttsManager.speak(contactMatchMessage.orEmpty())
+    }
+
+    fun requestNameAgain() {
+        contactName = ""
+        contactResolution = ContactResolutionState.NoMatch(pendingSpokenNames.firstOrNull().orEmpty())
+        contactMatchMessage = context.getString(R.string.contact_try_again)
+        ttsManager.speak(contactMatchMessage.orEmpty())
+    }
+
+    suspend fun matchDeviceContacts(spokenNames: List<String>) {
+        contactName = ""
+        contactMatchMessage = null
+        contactResolution = ContactResolutionState.Loading
+        try {
+            when (
+                val result = ContactMatcher.match(
+                    spokenNames = spokenNames,
+                    contacts = DeviceContactsRepository.loadContacts(context),
+                )
+            ) {
+                ContactMatchResult.NoMatch -> showNoContactMatch(spokenNames.firstOrNull().orEmpty())
+                is ContactMatchResult.Unique -> {
+                    contactResolution = ContactResolutionState.Confirming(result.contact)
+                    ttsManager.speak(
+                        context.getString(
+                            R.string.contact_confirmation_message,
+                            result.contact.displayName,
+                        ),
+                    )
+                }
+                is ContactMatchResult.Multiple -> {
+                    contactResolution = ContactResolutionState.Choosing(
+                        contacts = result.contacts,
+                        totalCount = result.totalCount,
+                    )
+                    ttsManager.speak(context.getString(R.string.contact_choice_question))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Contacts permission was revoked while matching", e)
+            useExistingNameBehavior(spokenNames, contactPermissionDeniedText)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not match the spoken name against device contacts", e)
+            contactName = ""
+            contactResolution = ContactResolutionState.Failed(contactMatchErrorText)
+            contactMatchMessage = contactMatchErrorText
+        }
+    }
+
+    fun beginContactMatching(spokenNames: List<String>) {
+        pendingSpokenNames = spokenNames
+        contactName = ""
+        contactMatchMessage = null
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS,
+        ) == PackageManager.PERMISSION_GRANTED
+        when {
+            hasPermission -> coroutineScope.launch { matchDeviceContacts(spokenNames) }
+            !contactsPermissionAttempted -> showingContactsPermissionRationale = true
+            else -> useExistingNameBehavior(spokenNames, contactPermissionDeniedText)
+        }
+    }
+
+    fun handleSpeechAlternatives(alternatives: List<String>) {
+        val currentResolution = contactResolution
+        if (currentResolution is ContactResolutionState.Choosing) {
+            val selectedContact = ContactMatcher.selectFromSpeech(
+                alternatives = alternatives.flatMap { alternative ->
+                    listOf(alternative, VoiceGoalParser.extractContactName(alternative))
+                }.distinct(),
+                choices = currentResolution.contacts,
+            )
+            if (selectedContact != null) {
+                acceptContact(selectedContact)
+            } else {
+                contactResolution = currentResolution.copy(feedback = contactChoiceFeedbackText)
+                ttsManager.speak(contactChoiceFeedbackText)
+            }
+            return
+        }
+
+        val spokenNames = alternatives
+            .map(VoiceGoalParser::extractContactName)
+            .filter(String::isNotBlank)
+            .distinct()
+        if (spokenNames.isEmpty()) {
+            showNoContactMatch(alternatives.firstOrNull().orEmpty())
+        } else {
+            beginContactMatching(spokenNames)
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        markContactsPermissionAttempted()
+        if (granted) {
+            coroutineScope.launch { matchDeviceContacts(pendingSpokenNames) }
+        } else {
+            useExistingNameBehavior(pendingSpokenNames, contactPermissionDeniedText)
+        }
+    }
+
     val microphonePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         microphoneGranted = granted
         if (granted) {
             voicePermissionError = null
-            speechRecognitionManager.startListening(voicePrompt)
+            speechRecognitionManager.startListening(
+                if (contactResolution is ContactResolutionState.Choosing) {
+                    contactChoicePrompt
+                } else {
+                    voicePrompt
+                },
+            )
         } else {
             voicePermissionError = microphonePermissionDeniedText
         }
     }
 
-    LaunchedEffect(speechRecognitionState.recognizedText) {
-        speechRecognitionState.recognizedText?.let { transcript ->
-            contactName = VoiceGoalParser.extractContactName(transcript)
+    LaunchedEffect(speechRecognitionState.alternatives) {
+        val alternatives = speechRecognitionState.alternatives
+        if (alternatives.isNotEmpty()) {
+            handleSpeechAlternatives(alternatives)
         }
     }
 
@@ -161,18 +332,41 @@ fun SahayogiSetupScreen() {
             isServiceConnected = isServiceConnected,
             isListening = speechRecognitionState.isListening,
             voiceStatusText = voiceStatusText,
-            onContactNameChange = { contactName = it },
+            contactResolution = contactResolution,
+            contactMatchMessage = contactMatchMessage,
+            onContactNameChange = {
+                contactName = it
+                contactResolution = ContactResolutionState.Idle
+                contactMatchMessage = null
+            },
             onVoiceInput = {
                 if (speechRecognitionState.isListening) {
                     speechRecognitionManager.stopListening()
                 } else if (microphoneGranted) {
                     voicePermissionError = null
-                    speechRecognitionManager.startListening(voicePrompt)
+                    speechRecognitionManager.startListening(
+                        if (contactResolution is ContactResolutionState.Choosing) {
+                            contactChoicePrompt
+                        } else {
+                            voicePrompt
+                        },
+                    )
                 } else {
                     microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             },
-            onSelectContactPreset = { contactName = it },
+            onSelectContactPreset = {
+                contactName = it
+                contactResolution = ContactResolutionState.Idle
+                contactMatchMessage = null
+            },
+            onConfirmContact = {
+                (contactResolution as? ContactResolutionState.Confirming)
+                    ?.contact
+                    ?.let(::acceptContact)
+            },
+            onChooseContact = ::acceptContact,
+            onRejectContact = ::requestNameAgain,
             onStartGuidedCall = {
                 GuideOrchestrator.startWhatsAppVideoCall(
                     context = context,
@@ -183,6 +377,40 @@ fun SahayogiSetupScreen() {
             onRepeatInstruction = { GuideOrchestrator.repeatCurrentInstruction() },
             onStopGuidance = { GuideOrchestrator.stopGuidance() },
             onOpenSettings = { showingSettings = true },
+        )
+    }
+
+    if (showingContactsPermissionRationale && !showingSettings) {
+        AlertDialog(
+            onDismissRequest = {
+                showingContactsPermissionRationale = false
+                markContactsPermissionAttempted()
+                useExistingNameBehavior(pendingSpokenNames, contactPermissionDeniedText)
+            },
+            title = { Text(stringResource(R.string.contacts_permission_title)) },
+            text = { Text(stringResource(R.string.contacts_permission_reason)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showingContactsPermissionRationale = false
+                        markContactsPermissionAttempted()
+                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                    },
+                ) {
+                    Text(stringResource(R.string.contacts_permission_allow))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showingContactsPermissionRationale = false
+                        markContactsPermissionAttempted()
+                        useExistingNameBehavior(pendingSpokenNames, contactPermissionDeniedText)
+                    },
+                ) {
+                    Text(stringResource(R.string.contacts_permission_not_now))
+                }
+            },
         )
     }
 }

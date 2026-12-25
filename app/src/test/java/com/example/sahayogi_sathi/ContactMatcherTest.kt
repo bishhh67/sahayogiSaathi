@@ -1,0 +1,110 @@
+package com.example.sahayogi_sathi
+
+import com.example.sahayogi_sathi.contacts.ContactMatchResult
+import com.example.sahayogi_sathi.contacts.ContactMatcher
+import com.example.sahayogi_sathi.contacts.PhoneContact
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ContactMatcherTest {
+
+    @Test
+    fun exactNameIgnoresCaseSpacesAndAccents() {
+        val contact = contact(1, "José van der Berg")
+
+        val result = ContactMatcher.match(listOf("JOSEVANDERBERG"), listOf(contact))
+
+        assertEquals(ContactMatchResult.Unique(contact), result)
+    }
+
+    @Test
+    fun misheardSoundAlikeNameFindsOneContact() {
+        val contact = contact(1, "Kevin Sharma")
+
+        val result = ContactMatcher.match(listOf("Keven"), listOf(contact))
+
+        assertEquals(ContactMatchResult.Unique(contact), result)
+    }
+
+    @Test
+    fun duplicateFirstNamesRequireAChoice() {
+        val contacts = listOf(
+            contact(1, "Kevin Sharma"),
+            contact(2, "Kevin Patel"),
+        )
+
+        val result = ContactMatcher.match(listOf("Kevin"), contacts)
+
+        assertTrue(result is ContactMatchResult.Multiple)
+        result as ContactMatchResult.Multiple
+        assertEquals(2, result.totalCount)
+        assertEquals(contacts.toSet(), result.contacts.toSet())
+    }
+
+    @Test
+    fun duplicateChoicesAreLimitedToThree() {
+        val contacts = listOf(
+            contact(1, "Kevin Sharma"),
+            contact(2, "Kevin Patel"),
+            contact(3, "Kevin Smith"),
+            contact(4, "Kevin Adams"),
+        )
+
+        val result = ContactMatcher.match(listOf("Kevin"), contacts)
+
+        assertTrue(result is ContactMatchResult.Multiple)
+        result as ContactMatchResult.Multiple
+        assertEquals(4, result.totalCount)
+        assertEquals(3, result.contacts.size)
+    }
+
+    @Test
+    fun considersEverySpeechAlternative() {
+        val expected = contact(1, "Michael Smith")
+        val contacts = listOf(expected, contact(2, "Michael Jones"))
+
+        val result = ContactMatcher.match(
+            spokenNames = listOf("Micheal", "Michael Smith"),
+            contacts = contacts,
+        )
+
+        assertEquals(ContactMatchResult.Unique(expected), result)
+    }
+
+    @Test
+    fun noGoodMatchReturnsNoMatch() {
+        val result = ContactMatcher.match(
+            spokenNames = listOf("Zelda"),
+            contacts = listOf(contact(1, "Kevin Sharma")),
+        )
+
+        assertEquals(ContactMatchResult.NoMatch, result)
+    }
+
+    @Test
+    fun disambiguationCanUseOrdinalOrUniqueName() {
+        val contacts = listOf(
+            contact(1, "Kevin Sharma"),
+            contact(2, "Kevin Patel"),
+        )
+
+        assertEquals(contacts[1], ContactMatcher.selectFromSpeech(listOf("second"), contacts))
+        assertEquals(contacts[0], ContactMatcher.selectFromSpeech(listOf("Kevin Sharma"), contacts))
+        assertEquals(contacts[0], ContactMatcher.selectFromSpeech(listOf("Keven Sharma"), contacts))
+        assertEquals(null, ContactMatcher.selectFromSpeech(listOf("Kevin"), contacts))
+        assertEquals(
+            null,
+            ContactMatcher.selectFromSpeech(
+                listOf("Kevin"),
+                listOf(contact(3, "Kevin"), contacts[0]),
+            ),
+        )
+    }
+
+    private fun contact(id: Long, name: String) = PhoneContact(
+        id = id,
+        displayName = name,
+        phoneNumber = "+1555000$id",
+    )
+}

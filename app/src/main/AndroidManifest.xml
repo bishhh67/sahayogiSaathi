@@ -7,6 +7,7 @@
     <!-- Network access for LLM deviation recovery (Milestone 4) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- Optional direct prompt for ignoring battery optimizations (MIUI stability) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
