@@ -44,15 +44,6 @@ sealed interface RuleDecision {
  */
 object RuleEngine {
 
-    private val KNOWN_LAUNCHER_PACKAGES = setOf(
-        "com.mi.android.globallauncher", // Poco Launcher (Poco M2)
-        "com.miui.home",                 // MIUI System Launcher
-        "com.android.launcher",
-        "com.android.launcher3",
-        "com.google.android.apps.nexuslauncher",
-        "com.sec.android.app.launcher",
-    )
-
     private val CALL_ACTIVE_TERMS = listOf(
         "end call",
         "ringing",
@@ -81,7 +72,7 @@ object RuleEngine {
         }
 
         // Case 2: Launcher (Home Screen or App Drawer)
-        val isLauncher = pkg in launcherPackages || pkg in KNOWN_LAUNCHER_PACKAGES
+        val isLauncher = pkg in launcherPackages || pkg in KnownLauncherPackages.all
         if (isLauncher) {
             return evaluateLauncher(snapshot, flow, state)
         }

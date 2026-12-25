@@ -4,6 +4,37 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class GuideOverlayType {
+    NONE,
+    HIGHLIGHT_RECT,
+    SWIPE_UP,
+    SCROLL_DOWN,
+}
+
+enum class StepActionType {
+    WAIT_FOR_USER,
+    AUTOFILL_SEARCH,
+}
+
+data class TargetMatcher(
+    val textContains: List<String> = emptyList(),
+    val descContains: List<String> = emptyList(),
+    val viewIdContains: List<String> = emptyList(),
+    val clickablePreferred: Boolean = false,
+    val editablePreferred: Boolean = false,
+    val excludeEditable: Boolean = false,
+)
+
+data class GuideStep(
+    val id: String,
+    val expectedScreen: String,
+    val overlayType: GuideOverlayType,
+    val actionType: StepActionType,
+    val instructionText: String,
+    val targetMatcher: TargetMatcher? = null,
+    val autofillQuery: String? = null,
+)
+
 /**
  * Complete guided task flow loaded from assets JSON and parameterized at runtime.
  */

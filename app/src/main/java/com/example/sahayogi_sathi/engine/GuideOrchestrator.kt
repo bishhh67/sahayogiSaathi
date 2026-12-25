@@ -210,7 +210,7 @@ object GuideOrchestrator {
         // If user is still sitting inside a non-expected, non-launcher app, stay in recovery mode
         val isExpectedOrLauncher =
             snapshot.packageName == flow.targetPackage || snapshot.packageName in launcherPackages ||
-                KNOWN_LAUNCHER_PACKAGES.contains(snapshot.packageName)
+                KnownLauncherPackages.all.contains(snapshot.packageName)
         if (!isExpectedOrLauncher) {
             return
         }
@@ -488,12 +488,4 @@ object GuideOrchestrator {
         return resolved.mapNotNull { it.activityInfo?.packageName }.toSet()
     }
 
-    private val KNOWN_LAUNCHER_PACKAGES = setOf(
-        "com.mi.android.globallauncher",
-        "com.miui.home",
-        "com.android.launcher",
-        "com.android.launcher3",
-        "com.google.android.apps.nexuslauncher",
-        "com.sec.android.app.launcher",
-    )
 }

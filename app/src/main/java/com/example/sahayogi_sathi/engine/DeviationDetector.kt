@@ -16,6 +16,17 @@ enum class DeviationType {
     UNEXPECTED_SCREEN,
 }
 
+internal object KnownLauncherPackages {
+    val all = setOf(
+        "com.mi.android.globallauncher",
+        "com.miui.home",
+        "com.android.launcher",
+        "com.android.launcher3",
+        "com.google.android.apps.nexuslauncher",
+        "com.sec.android.app.launcher",
+    )
+}
+
 /**
  * Decides strictly when the user has deviated from the Rule Engine path so the
  * LLM recovery client is invoked only as a fallback (never on every UI event).
@@ -51,7 +62,7 @@ class DeviationDetector(
         val pkg = snapshot.packageName
         if (pkg.isBlank()) return null
         if (pkg == expectedPackage || pkg == selfPackage) return null
-        if (pkg in launcherPackages || pkg in KNOWN_LAUNCHER_PACKAGES) return null
+        if (pkg in launcherPackages || pkg in KnownLauncherPackages.all) return null
         if (isIgnoredTransientPackage(pkg)) return null
 
         val signature = "WRONG_PKG:$pkg"
@@ -135,15 +146,6 @@ class DeviationDetector(
     companion object {
         const val DEFAULT_COOLDOWN_MS = 8_000L
         const val DEFAULT_STUCK_THRESHOLD_MS = 6_000L
-
-        private val KNOWN_LAUNCHER_PACKAGES = setOf(
-            "com.mi.android.globallauncher",
-            "com.miui.home",
-            "com.android.launcher",
-            "com.android.launcher3",
-            "com.google.android.apps.nexuslauncher",
-            "com.sec.android.app.launcher",
-        )
 
         private val IGNORED_SYSTEM_PACKAGES = setOf(
             "android",
