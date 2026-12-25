@@ -7,6 +7,8 @@ import android.util.Log
 import com.example.sahayogi_sathi.accessibility.AccessibilityActionExecutor
 import com.example.sahayogi_sathi.accessibility.AutofillResult
 import com.example.sahayogi_sathi.accessibility.SathiAccessibilityService
+import com.example.sahayogi_sathi.accessibility.NavigationMode
+import com.example.sahayogi_sathi.accessibility.NavigationModeDetector
 import com.example.sahayogi_sathi.llm.LlmRecoveryClient
 import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.RecoveryAction
@@ -371,27 +373,53 @@ object GuideOrchestrator {
             }
 
             RecoveryStatus.RECOVER -> {
-                val targetBounds = action.resolveBounds(snapshot)
-                when (action.overlayType) {
-                    GuideOverlayType.HIGHLIGHT_RECT -> {
-                        if (targetBounds != null) {
-                            OverlayManager.showHighlight(context, targetBounds)
-                        } else {
-                            OverlayManager.hide()
+                val wantsBackGuidance = action.speak.contains("back", ignoreCase = true)
+                val spokenText = if (wantsBackGuidance) {
+                    when (NavigationModeDetector.detect(context)) {
+                        NavigationMode.GESTURAL -> {
+                            OverlayManager.showBackGesture(context)
+                            "Swipe from the left edge of the screen toward the middle to go back."
+                        }
+                        NavigationMode.BUTTONS,
+                        NavigationMode.UNKNOWN -> {
+                            val backBounds = SathiAccessibilityService.instance?.findSystemBackButtonBounds()
+                            if (backBounds != null) {
+                                OverlayManager.showHighlight(context, backBounds)
+                                "Tap the highlighted Back button in the navigation bar to return."
+                            } else {
+                                Log.w(TAG, "System Back bounds unavailable; showing the navigation-bar hint")
+                                OverlayManager.showBackButtonHint(context)
+                                "Tap the Back button in the navigation bar to return."
+                            }
                         }
                     }
-                    GuideOverlayType.SWIPE_UP -> OverlayManager.showSwipeUp(context)
-                    GuideOverlayType.SCROLL_DOWN -> OverlayManager.showScrollDown(context)
-                    GuideOverlayType.NONE -> OverlayManager.hide()
+                } else {
+                    val targetBounds = action.resolveBounds(snapshot)
+                    when (action.overlayType) {
+                        GuideOverlayType.HIGHLIGHT_RECT -> {
+                            if (targetBounds != null) {
+                                OverlayManager.showHighlight(context, targetBounds)
+                            } else {
+                                OverlayManager.hide()
+                            }
+                        }
+                        GuideOverlayType.SWIPE_UP -> OverlayManager.showSwipeUp(context)
+                        GuideOverlayType.SCROLL_DOWN -> OverlayManager.showScrollDown(context)
+                        GuideOverlayType.SCROLL_UP -> OverlayManager.showScrollUp(context)
+                        GuideOverlayType.SWIPE_LEFT -> OverlayManager.showSwipeLeft(context)
+                        GuideOverlayType.SWIPE_RIGHT -> OverlayManager.showSwipeRight(context)
+                        GuideOverlayType.NONE -> OverlayManager.hide()
+                    }
+                    action.speak
                 }
 
-                lastSpokenKey = "recover_${action.reason}_${action.speak}"
-                ttsManager?.speak(action.speak)
+                lastSpokenKey = "recover_${action.reason}_$spokenText"
+                ttsManager?.speak(spokenText)
 
                 _state.value = _state.value.copy(
                     isRecovering = true,
                     currentStepId = "recovering",
-                    currentInstruction = action.speak,
+                    currentInstruction = spokenText,
                     recoverySource = source,
                     recoveryReason = action.reason.ifBlank { _state.value.recoveryReason },
                     statusMessage = "Recovery active ($source)",

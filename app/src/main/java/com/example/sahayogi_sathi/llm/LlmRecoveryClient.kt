@@ -198,46 +198,23 @@ class LlmRecoveryClient(
     }
 
     /**
-     * Proportional fallback pointing to the Android 3-button Back button (bottom-right)
-     * when offline or before an API key is added to local.properties.
+     * Builds local recovery guidance when the API is unavailable or not configured.
      */
     internal fun buildLocalFallback(deviation: DeviationEvent): RecoveryAction {
-        val snapshot = deviation.snapshot
-        val w = snapshot.screenWidth.coerceAtLeast(1)
-        val h = snapshot.screenHeight.coerceAtLeast(1)
-
-        // Proportional bounds for bottom-right Back button on MIUI 3-button nav
-        val fallbackBackBounds = intArrayOf(
-            (w * 0.68f).toInt(),
-            (h * 0.92f).toInt(),
-            (w * 0.94f).toInt(),
-            (h * 0.99f).toInt(),
-        )
-
         val friendlyAppName = friendlyAppLabel(deviation.actualPackage)
         val speakText = when (deviation.type) {
             DeviationType.WRONG_PACKAGE ->
-                "You opened $friendlyAppName by mistake. Tap the back button at the bottom right to go back, then we will open WhatsApp."
+                "You opened $friendlyAppName by mistake. Tap Back to return, then we will open WhatsApp."
             DeviationType.UNEXPECTED_SCREEN ->
-                "This screen looks different than expected. Tap the back button at the bottom right to return to the chat list."
-        }
-
-        // If the screen exposes an explicit back/navigate-up button in the top-left, use it for in-app stuck states
-        val inAppBackNode = if (deviation.type == DeviationType.UNEXPECTED_SCREEN) {
-            snapshot.nodes.firstOrNull { node ->
-                val desc = node.desc.lowercase()
-                (desc.contains("navigate up") || desc == "back") && node.bounds[1] < (h * 0.18f).toInt()
-            }
-        } else {
-            null
+                "This screen looks different than expected. Tap Back to return to the chat list."
         }
 
         return RecoveryAction(
             status = RecoveryStatus.RECOVER,
             speak = speakText,
-            overlayType = GuideOverlayType.HIGHLIGHT_RECT,
-            targetNodeId = inAppBackNode?.id,
-            fallbackBounds = fallbackBackBounds,
+            overlayType = GuideOverlayType.NONE,
+            targetNodeId = null,
+            fallbackBounds = null,
             autofillText = null,
             reason = deviation.reason,
         )

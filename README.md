@@ -19,7 +19,7 @@ Goal: *"I want to call my grandson Kevin on WhatsApp."*
 
 ### Deviation recovery
 
-If at step 3 the user opens **Facebook** (`com.facebook.katana`), the Rule Engine pauses and the LLM sees the screen tree and goal. It highlights Back and says: *"You opened Facebook by mistake. Tap the back button at the bottom right to go back, then we will open WhatsApp."* The Rule Engine then resumes.
+If at step 3 the user opens **Facebook** (`com.facebook.katana`), the Rule Engine pauses and the LLM sees the screen tree and goal. Back guidance adapts to the current navigation mode: it highlights the system Back button when its bounds are accessible, otherwise shows a navigation-bar hint; gesture navigation gets a left-edge swipe animation. The Rule Engine then resumes.
 
 ### Auto-complete mode (Milestone 6, not built yet)
 
@@ -75,7 +75,7 @@ The LLM must reply with strict JSON:
 
 - Overlays use `TYPE_ACCESSIBILITY_OVERLAY` (preferred) or `TYPE_APPLICATION_OVERLAY`, with `FLAG_NOT_FOCUSABLE`, `FLAG_NOT_TOUCHABLE`, `FLAG_LAYOUT_IN_SCREEN` and `PixelFormat.TRANSLUCENT`.
 - Declare `<queries>` for WhatsApp and Facebook.
-- Support both 3-button and gesture navigation using window insets.
+- Detect and re-check navigation mode at runtime; use the system Back bounds when accessible and gesture guidance for gesture navigation.
 - Autofill: click the search icon if needed, wait for the field, use `ACTION_SET_TEXT`, fall back to clipboard paste.
 - Speech rate is `0.85f` for clarity.
 

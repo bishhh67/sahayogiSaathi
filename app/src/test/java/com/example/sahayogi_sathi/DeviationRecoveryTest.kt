@@ -1,7 +1,9 @@
 package com.example.sahayogi_sathi
 
 import com.example.sahayogi_sathi.engine.DeviationDetector
+import com.example.sahayogi_sathi.engine.DeviationEvent
 import com.example.sahayogi_sathi.engine.DeviationType
+import com.example.sahayogi_sathi.llm.LlmRecoveryClient
 import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.RecoveryActionParser
 import com.example.sahayogi_sathi.model.RecoveryStatus
@@ -91,6 +93,27 @@ class DeviationRecoveryTest {
         assertNull(action.targetNodeId)
         assertTrue(action.speak.contains("back"))
         assertTrue(action.fallbackBounds?.contentEquals(intArrayOf(734, 2153, 1015, 2317)) == true)
+    }
+
+    @Test
+    fun localRecoveryFallbackDoesNotGuessBackPosition() {
+        val snapshot = snapshot(packageName = "com.facebook.katana")
+        val deviation = DeviationEvent(
+            type = DeviationType.WRONG_PACKAGE,
+            actualPackage = snapshot.packageName,
+            expectedPackage = "com.whatsapp",
+            expectedStepId = "open_whatsapp",
+            reason = "Wrong app opened",
+            snapshot = snapshot,
+        )
+
+        val action = LlmRecoveryClient().buildLocalFallback(deviation)
+
+        assertEquals(RecoveryStatus.RECOVER, action.status)
+        assertEquals(GuideOverlayType.NONE, action.overlayType)
+        assertNull(action.targetNodeId)
+        assertNull(action.fallbackBounds)
+        assertTrue(action.speak.contains("Back"))
     }
 
     @Test

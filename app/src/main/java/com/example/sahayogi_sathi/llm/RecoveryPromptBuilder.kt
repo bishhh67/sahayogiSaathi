@@ -24,7 +24,7 @@ object RecoveryPromptBuilder {
         {
           "status": "RECOVER | RESUME_RULE | DONE | CANNOT_HELP",
           "speak": "One short, calm, plain-English instruction for an elderly user.",
-          "overlayType": "HIGHLIGHT_RECT | SWIPE_UP | SCROLL_DOWN | NONE",
+          "overlayType": "HIGHLIGHT_RECT | SWIPE_UP | SCROLL_DOWN | SCROLL_UP | SWIPE_LEFT | SWIPE_RIGHT | NONE",
           "targetNodeId": null,
           "fallbackBounds": [left, top, right, bottom],
           "autofillText": null,
@@ -32,10 +32,11 @@ object RecoveryPromptBuilder {
         }
         Rules:
         - Respond with JSON ONLY. No markdown, no extra text.
-        - If the user opened the wrong app (e.g., Facebook instead of WhatsApp), set status to "RECOVER",
-          speak calmly mentioning the wrong app, set overlayType to "HIGHLIGHT_RECT", and point to a visible
-          back/close button via targetNodeId if present; otherwise set targetNodeId to null and use
-          fallbackBounds for the bottom-right Android Back button proportional to screenWidth/screenHeight.
+        - If the user opened the wrong app (e.g., Facebook instead of WhatsApp), set status to "RECOVER"
+          and speak calmly mentioning the wrong app and using Back. Set overlayType to "NONE",
+          targetNodeId to null, and fallbackBounds to null; the app selects button or gesture guidance
+          from the current Android navigation mode.
+        - Never guess system navigation coordinates or assume the Back button is on a particular side.
         - If the user is already back on the expected app/screen and ready to continue, set status to "RESUME_RULE".
         - Never invent node IDs that are not in the provided nodes array.
         - Keep "speak" under 28 words and reassuring.

@@ -3,11 +3,14 @@ package com.example.sahayogi_sathi.accessibility
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.example.sahayogi_sathi.model.UiScreenSnapshot
 import com.example.sahayogi_sathi.overlay.OverlayManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -82,6 +85,38 @@ class SathiAccessibilityService : AccessibilityService() {
             ignoreSelfPackage = ignoreSelfPackage,
         )
 
+    fun findSystemBackButtonBounds(): RectF? {
+        var backBounds: RectF? = null
+        val interactiveWindows = try {
+            windows
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to inspect interactive windows for the system Back button", e)
+            return null
+        }
+        for (window in interactiveWindows) {
+            try {
+                if (backBounds == null && window.type == AccessibilityWindowInfo.TYPE_SYSTEM) {
+                    val root = try {
+                        window.root
+                    } catch (e: SecurityException) {
+                        Log.w(TAG, "Unable to inspect a system window for the Back button", e)
+                        null
+                    }
+                    if (root != null) {
+                        try {
+                            backBounds = findBackControlBounds(root)
+                        } finally {
+                            recycleRootIfNeeded(root)
+                        }
+                    }
+                }
+            } finally {
+                recycleWindowIfNeeded(window)
+            }
+        }
+        return backBounds
+    }
+
     private fun captureAndPublish(
         fallbackPkg: String,
         ignoreSelfPackage: Boolean = true,
@@ -138,6 +173,46 @@ class SathiAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun findBackControlBounds(
+        node: AccessibilityNodeInfo,
+        depth: Int = 0,
+    ): RectF? {
+        if (depth > MAX_BACK_NODE_DEPTH) return null
+        val label = "${node.text} ${node.contentDescription}".trim().lowercase()
+        val viewId = node.viewIdResourceName.orEmpty().lowercase()
+        val isBackControl = label == "back" ||
+            label == "back button" ||
+            label.contains("navigate back") ||
+            viewId.contains("navigation_bar_back") ||
+            viewId.contains("back_button")
+        if (isBackControl) {
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            if (!bounds.isEmpty) return RectF(bounds)
+        }
+
+        for (index in 0 until node.childCount) {
+            val child = try {
+                node.getChild(index)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            try {
+                findBackControlBounds(child, depth + 1)?.let { return it }
+            } finally {
+                recycleRootIfNeeded(child)
+            }
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun recycleWindowIfNeeded(window: AccessibilityWindowInfo) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            window.recycle()
+        }
+    }
+
     private fun clearServiceReference() {
         OverlayManager.hide()
         if (instance === this) {
@@ -150,6 +225,7 @@ class SathiAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "SathiAccessibility"
         private const val CONTENT_THROTTLE_MS = 350L
+        private const val MAX_BACK_NODE_DEPTH = 32
 
         @Volatile
         var instance: SathiAccessibilityService? = null
