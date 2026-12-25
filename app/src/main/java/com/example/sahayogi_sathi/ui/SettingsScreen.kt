@@ -1,0 +1,301 @@
+package com.example.sahayogi_sathi.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.sahayogi_sathi.R
+import com.example.sahayogi_sathi.ui.theme.SathiNeededRed
+import com.example.sahayogi_sathi.ui.theme.SathiNeededRedContainer
+import com.example.sahayogi_sathi.ui.theme.SathiReadyGreen
+import com.example.sahayogi_sathi.ui.theme.SathiReadyGreenContainer
+import com.example.sahayogi_sathi.ui.theme.SathiVerifyAmber
+import com.example.sahayogi_sathi.ui.theme.SathiVerifyAmberContainer
+import com.example.sahayogi_sathi.utils.PermissionStatus
+
+private enum class PermissionBadgeState {
+    READY,
+    NEEDED,
+    VERIFY,
+}
+
+@Composable
+fun SettingsScreen(
+    permissionStatus: PermissionStatus,
+    microphoneGranted: Boolean,
+    onBack: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onOpenOverlay: () -> Unit,
+    onRequestMicrophone: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenMiuiPopup: () -> Unit,
+    onOpenMiuiAutostart: () -> Unit,
+    onOpenBattery: () -> Unit,
+) {
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { contentPadding ->
+        Box(
+            modifier = Modifier.fillMaxSize().padding(contentPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(56.dp)) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_back),
+                            contentDescription = stringResource(R.string.settings_back_content_description),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.settings_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SettingsPermissionCard(
+                    title = stringResource(R.string.perm_accessibility_title),
+                    description = stringResource(R.string.perm_accessibility_desc),
+                    icon = R.drawable.ic_accessibility,
+                    granted = permissionStatus.accessibilityEnabled,
+                    actionLabel = stringResource(
+                        if (permissionStatus.accessibilityEnabled) R.string.action_manage else R.string.action_open_settings,
+                    ),
+                    onAction = onOpenAccessibility,
+                )
+                SettingsPermissionCard(
+                    title = stringResource(R.string.perm_overlay_title),
+                    description = stringResource(R.string.perm_overlay_desc),
+                    icon = R.drawable.ic_overlay,
+                    granted = permissionStatus.overlayGranted,
+                    actionLabel = stringResource(
+                        if (permissionStatus.overlayGranted) R.string.action_manage else R.string.action_open_settings,
+                    ),
+                    onAction = onOpenOverlay,
+                )
+                SettingsPermissionCard(
+                    title = stringResource(R.string.settings_microphone_title),
+                    description = stringResource(R.string.settings_microphone_desc),
+                    icon = R.drawable.ic_mic,
+                    granted = microphoneGranted,
+                    actionLabel = stringResource(
+                        if (microphoneGranted) R.string.action_manage else R.string.settings_microphone_action,
+                    ),
+                    onAction = if (microphoneGranted) onOpenAppSettings else onRequestMicrophone,
+                )
+                MiuiPermissionCard(
+                    popupGranted = permissionStatus.miuiBackgroundPopupGranted,
+                    onOpenPopup = onOpenMiuiPopup,
+                    onOpenAutostart = onOpenMiuiAutostart,
+                )
+                SettingsPermissionCard(
+                    title = stringResource(R.string.perm_battery_title),
+                    description = stringResource(R.string.perm_battery_desc),
+                    icon = R.drawable.ic_battery,
+                    granted = permissionStatus.batteryOptimizationIgnored,
+                    actionLabel = stringResource(
+                        if (permissionStatus.batteryOptimizationIgnored) R.string.action_manage else R.string.action_open_settings,
+                    ),
+                    onAction = onOpenBattery,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPermissionCard(
+    title: String,
+    description: String,
+    @DrawableRes icon: Int,
+    granted: Boolean,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = title,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(30.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                PermissionStatusBadge(if (granted) PermissionBadgeState.READY else PermissionBadgeState.NEEDED)
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onAction,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(text = actionLabel, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiuiPermissionCard(
+    popupGranted: Boolean?,
+    onOpenPopup: () -> Unit,
+    onOpenAutostart: () -> Unit,
+) {
+    val badgeState = when (popupGranted) {
+        true -> PermissionBadgeState.READY
+        false -> PermissionBadgeState.NEEDED
+        null -> PermissionBadgeState.VERIFY
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_popup),
+                    contentDescription = stringResource(R.string.perm_miui_popup_title),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(30.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.perm_miui_popup_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                PermissionStatusBadge(badgeState)
+            }
+            Text(
+                text = stringResource(R.string.perm_miui_popup_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onOpenPopup,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.perm_miui_popup_button),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenAutostart,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.perm_miui_autostart_button),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionStatusBadge(state: PermissionBadgeState) {
+    val (label, background, foreground) = when (state) {
+        PermissionBadgeState.READY -> Triple(
+            stringResource(R.string.status_ready),
+            SathiReadyGreenContainer,
+            SathiReadyGreen,
+        )
+        PermissionBadgeState.NEEDED -> Triple(
+            stringResource(R.string.status_needed),
+            SathiNeededRedContainer,
+            SathiNeededRed,
+        )
+        PermissionBadgeState.VERIFY -> Triple(
+            stringResource(R.string.status_verify),
+            SathiVerifyAmberContainer,
+            SathiVerifyAmber,
+        )
+    }
+    Surface(color = background, shape = RoundedCornerShape(50)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = foreground,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
