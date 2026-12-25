@@ -27,7 +27,7 @@ If at step 3 the user opens **Facebook** (`com.facebook.katana`), the Rule Engin
 
 ## Current status
 
-The app includes the Home and Settings screens, accessibility guidance, speech input/output, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 13 local unit tests pass. Home and Settings were inspected on-device during development, but the latest small layout edits have only been build-tested. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
+The app includes the Home and Settings screens, accessibility guidance, speech input/output, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 13 local unit tests pass. Home and Settings were inspected on-device during development; the latest layout edits were visually checked in Compose previews at 360 x 804 dp. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
 
 ## Stack
 
