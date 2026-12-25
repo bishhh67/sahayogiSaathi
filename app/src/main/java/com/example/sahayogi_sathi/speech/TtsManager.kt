@@ -3,6 +3,8 @@ package com.example.sahayogi_sathi.speech
 import android.content.Context
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.example.sahayogi_sathi.BuildConfig
@@ -17,11 +19,13 @@ import java.util.concurrent.ConcurrentHashMap
 class TtsManager(context: Context) {
 
     private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var pendingUtterance: PendingUtterance? = null
     private var isReady = false
     private val requestedAtByUtterance = ConcurrentHashMap<String, Long>()
     private val startedAtByUtterance = ConcurrentHashMap<String, Long>()
+    private val completionByUtterance = ConcurrentHashMap<String, () -> Unit>()
 
     init {
         initialize()
@@ -97,13 +101,17 @@ class TtsManager(context: Context) {
         return bestResult
     }
 
-    fun speak(text: String, flushQueue: Boolean = true) {
+    fun speak(
+        text: String,
+        flushQueue: Boolean = true,
+        onDone: (() -> Unit)? = null,
+    ) {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
 
         val engine = tts
         val requestedAtMs = SystemClock.elapsedRealtime()
-        val utterance = PendingUtterance(cleaned, requestedAtMs)
+        val utterance = PendingUtterance(cleaned, requestedAtMs, onDone)
         if (BuildConfig.DEBUG) {
             val queueMode = if (flushQueue) "QUEUE_FLUSH" else "QUEUE_ADD"
             Log.d(TAG, "speak_call_elapsed_ms=$requestedAtMs queue=$queueMode ready=$isReady")
@@ -121,9 +129,11 @@ class TtsManager(context: Context) {
         val engine = tts ?: return
         val utteranceId = UUID.randomUUID().toString()
         requestedAtByUtterance[utteranceId] = utterance.requestedAtMs
+        utterance.onDone?.let { completionByUtterance[utteranceId] = it }
         val result = engine.speak(utterance.text, queueMode, null, utteranceId)
         if (result == TextToSpeech.ERROR) {
             requestedAtByUtterance.remove(utteranceId)
+            completionByUtterance.remove(utteranceId)
             Log.e(TAG, "TextToSpeech.speak failed")
         }
     }
@@ -142,7 +152,9 @@ class TtsManager(context: Context) {
         }
 
         override fun onDone(utteranceId: String?) {
-            logUtteranceEnd(utteranceId, "speech_end")
+            logUtteranceEnd(utteranceId, "speech_end")?.let { completion ->
+                mainHandler.post { completion() }
+            }
         }
 
         override fun onError(utteranceId: String?) {
@@ -154,11 +166,12 @@ class TtsManager(context: Context) {
         }
     }
 
-    private fun logUtteranceEnd(utteranceId: String?, event: String) {
-        val id = utteranceId ?: return
+    private fun logUtteranceEnd(utteranceId: String?, event: String): (() -> Unit)? {
+        val id = utteranceId ?: return null
         val endedAtMs = SystemClock.elapsedRealtime()
-        val requestedAtMs = requestedAtByUtterance.remove(id) ?: return
+        val requestedAtMs = requestedAtByUtterance.remove(id) ?: return null
         val startedAtMs = startedAtByUtterance.remove(id)
+        val completion = completionByUtterance.remove(id)
         if (BuildConfig.DEBUG) {
             val speechDurationMs = startedAtMs?.let { endedAtMs - it }
             Log.d(
@@ -167,6 +180,7 @@ class TtsManager(context: Context) {
                     "speech_duration_ms=${speechDurationMs ?: -1L}",
             )
         }
+        return completion
     }
 
     fun stop() {
@@ -186,12 +200,14 @@ class TtsManager(context: Context) {
             isReady = false
             requestedAtByUtterance.clear()
             startedAtByUtterance.clear()
+            completionByUtterance.clear()
         }
     }
 
     private data class PendingUtterance(
         val text: String,
         val requestedAtMs: Long,
+        val onDone: (() -> Unit)?,
     )
 
     companion object {

@@ -64,6 +64,12 @@
     <string name="contacts_permission_not_now">Not now</string>
     <string name="contact_confirmation_title">Confirm contact</string>
     <string name="contact_confirmation_message">Do you want to call %1$s?</string>
+    <string name="contact_confirmation_voice_prompt">Do you want to call %1$s? Say yes or no.</string>
+    <string name="contact_confirmation_listening">Listening for yes or no…</string>
+    <string name="contact_confirmation_voice_retry">Do you want to call %1$s? Please say yes or no.</string>
+    <string name="contact_confirmation_voice_unclear">I couldn\'t hear a clear answer. Please tap Yes or No.</string>
+    <string name="contact_confirmation_voice_unavailable">Voice confirmation is unavailable. Please tap Yes or No.</string>
+    <string name="contact_confirmation_cancelled">Okay. I will not call %1$s.</string>
     <string name="contact_confirmation_yes">Yes, this person</string>
     <string name="contact_confirmation_no">No, choose again</string>
     <string name="contact_choice_question">Which one do you want to call?</string>

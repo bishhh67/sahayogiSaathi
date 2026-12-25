@@ -177,6 +177,40 @@ class SpeechRecognitionManager(context: Context) {
     }
 }
 
+enum class ConfirmationResponse {
+    YES,
+    NO,
+    UNCLEAR,
+}
+
+object ConfirmationResponseParser {
+
+    private val punctuation = Regex("[^\\p{L}\\p{M}\\p{N}]+")
+    private val contractions = Regex("\\bdon['’]?t\\b", RegexOption.IGNORE_CASE)
+    private val negativePhrases = listOf("no", "do not call", "cancel", "stop", "wrong", "hoina", "होइन")
+    private val unclearPhrases = listOf("maybe", "not sure", "do not know", "i do not know")
+    private val positivePhrases = listOf("yes", "yeah", "okay", "ok", "sure", "call", "हो", "huncha")
+
+    fun parse(alternatives: List<String>): ConfirmationResponse {
+        val normalized = alternatives.map(::normalize)
+        return when {
+            normalized.any { text -> negativePhrases.any { phrase -> text.containsPhrase(phrase) } } -> ConfirmationResponse.NO
+            normalized.any { text -> unclearPhrases.any { phrase -> text.containsPhrase(phrase) } } -> ConfirmationResponse.UNCLEAR
+            normalized.any { text -> positivePhrases.any { phrase -> text.containsPhrase(phrase) } } -> ConfirmationResponse.YES
+            else -> ConfirmationResponse.UNCLEAR
+        }
+    }
+
+    private fun normalize(text: String): String = text.lowercase(Locale.ROOT)
+        .replace(contractions, "do not")
+        .replace(punctuation, " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+
+    private fun String.containsPhrase(phrase: String): Boolean =
+        " $this ".contains(" $phrase ")
+}
+
 object VoiceGoalParser {
     private val callPrefix = Regex(
         "^(?:(?:please|can|could|would|i|want|need|like|to|you)\\s+)*(?:(?:video|voice)\\s+)?(?:call|phone|ring|dial|contact)\\s+",

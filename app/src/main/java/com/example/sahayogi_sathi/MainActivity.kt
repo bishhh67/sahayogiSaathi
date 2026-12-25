@@ -39,6 +39,8 @@ import com.example.sahayogi_sathi.contacts.ContactResolutionState
 import com.example.sahayogi_sathi.contacts.DeviceContactsRepository
 import com.example.sahayogi_sathi.contacts.PhoneContact
 import com.example.sahayogi_sathi.engine.GuideOrchestrator
+import com.example.sahayogi_sathi.speech.ConfirmationResponse
+import com.example.sahayogi_sathi.speech.ConfirmationResponseParser
 import com.example.sahayogi_sathi.speech.SpeechRecognitionError
 import com.example.sahayogi_sathi.speech.SpeechRecognitionManager
 import com.example.sahayogi_sathi.speech.TtsManager
@@ -47,10 +49,13 @@ import com.example.sahayogi_sathi.ui.HomeScreen
 import com.example.sahayogi_sathi.ui.SettingsScreen
 import com.example.sahayogi_sathi.ui.theme.Sahayogi_sathiTheme
 import com.example.sahayogi_sathi.utils.MiuiPermissionHelper
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val TAG = "SahayogiMain"
 private const val CONTACT_PREFERENCES = "contact_matching"
@@ -90,6 +95,12 @@ fun SahayogiSetupScreen() {
     var contactMatchMessage by remember { mutableStateOf<String?>(null) }
     var contactResolution by remember { mutableStateOf<ContactResolutionState>(ContactResolutionState.Idle) }
     var pendingSpokenNames by remember { mutableStateOf(emptyList<String>()) }
+    var confirmationRetryUsed by remember { mutableStateOf(false) }
+    var confirmationListening by remember { mutableStateOf(false) }
+    var pendingConfirmationAudioStart by remember { mutableStateOf(false) }
+    var pendingConfirmationPermissionRequest by remember { mutableStateOf(false) }
+    var confirmationPromptGeneration by remember { mutableStateOf(0L) }
+    var voiceYesBlinking by remember { mutableStateOf(false) }
     var showingContactsPermissionRationale by remember { mutableStateOf(false) }
     var contactsPermissionAttempted by rememberSaveable {
         mutableStateOf(contactsPreferences.getBoolean(CONTACT_PERMISSION_ATTEMPTED_KEY, false))
@@ -136,6 +147,16 @@ fun SahayogiSetupScreen() {
     val contactPickerErrorText = stringResource(R.string.contact_picker_error)
     val contactPickerUnavailableText = stringResource(R.string.contact_picker_unavailable)
     val contactChoiceFeedbackText = stringResource(R.string.contact_choice_feedback)
+    val contactConfirmationMessageTemplate = stringResource(R.string.contact_confirmation_message)
+    val contactConfirmationRetryTemplate = stringResource(R.string.contact_confirmation_voice_retry)
+    val contactConfirmationVoicePromptTemplate = stringResource(R.string.contact_confirmation_voice_prompt)
+    val contactConfirmationUnclearText = stringResource(R.string.contact_confirmation_voice_unclear)
+    val contactConfirmationUnavailableText = stringResource(R.string.contact_confirmation_voice_unavailable)
+    val contactConfirmationCancelledTemplate = stringResource(R.string.contact_confirmation_cancelled)
+    val contactNoMatchTemplate = stringResource(R.string.contact_no_match)
+    val contactTryAgainText = stringResource(R.string.contact_try_again)
+    val contactChoiceQuestionText = stringResource(R.string.contact_choice_question)
+    val homeStatusNeededBody = stringResource(R.string.home_status_needed_body)
 
     fun markContactsPermissionAttempted() {
         contactsPermissionAttempted = true
@@ -152,23 +173,111 @@ fun SahayogiSetupScreen() {
     }
 
     fun acceptContact(contact: PhoneContact) {
+        confirmationPromptGeneration++
+        confirmationListening = false
+        pendingConfirmationAudioStart = false
+        pendingConfirmationPermissionRequest = false
+        voiceYesBlinking = false
+        speechRecognitionManager.stopListening()
+        ttsManager.stop()
         contactName = contact.displayName
         contactResolution = ContactResolutionState.Idle
         contactMatchMessage = null
     }
 
+    fun speakContactConfirmation(contact: PhoneContact, retry: Boolean) {
+        pendingConfirmationAudioStart = false
+        confirmationPromptGeneration++
+        val promptGeneration = confirmationPromptGeneration
+        val template = if (retry) contactConfirmationRetryTemplate else contactConfirmationMessageTemplate
+        val message = String.format(Locale.getDefault(), template, contact.displayName)
+        ttsManager.speak(message) {
+            val currentConfirmation = contactResolution as? ContactResolutionState.Confirming
+            if (promptGeneration == confirmationPromptGeneration &&
+                currentConfirmation?.contact == contact
+            ) {
+                pendingConfirmationAudioStart = true
+            }
+        }
+    }
+
+    fun showContactConfirmation(contact: PhoneContact) {
+        contactName = contact.displayName
+        contactResolution = ContactResolutionState.Confirming(contact)
+        contactMatchMessage = null
+        confirmationRetryUsed = false
+        confirmationListening = false
+        pendingConfirmationPermissionRequest = false
+        voiceYesBlinking = false
+        speakContactConfirmation(contact, retry = false)
+    }
+
+    fun startContactConfirmationListening() {
+        val contact = (contactResolution as? ContactResolutionState.Confirming)?.contact ?: return
+        confirmationListening = true
+        voicePermissionError = null
+        speechRecognitionManager.startListening(
+            String.format(
+                Locale.getDefault(),
+                contactConfirmationVoicePromptTemplate,
+                contact.displayName,
+            ),
+            micTapAtMs = SystemClock.elapsedRealtime(),
+        )
+    }
+
+    fun handleUnclearConfirmation() {
+        val contact = (contactResolution as? ContactResolutionState.Confirming)?.contact ?: return
+        if (!confirmationRetryUsed) {
+            confirmationRetryUsed = true
+            contactMatchMessage = null
+            speakContactConfirmation(contact, retry = true)
+        } else {
+            val message = contactConfirmationUnclearText
+            contactMatchMessage = message
+            ttsManager.speak(message)
+        }
+    }
+
+    fun cancelContactConfirmationByVoice() {
+        val contact = (contactResolution as? ContactResolutionState.Confirming)?.contact ?: return
+        confirmationPromptGeneration++
+        confirmationListening = false
+        pendingConfirmationAudioStart = false
+        pendingConfirmationPermissionRequest = false
+        voiceYesBlinking = false
+        speechRecognitionManager.stopListening()
+        ttsManager.stop()
+        contactName = ""
+        contactResolution = ContactResolutionState.Idle
+        val message = String.format(
+            Locale.getDefault(),
+            contactConfirmationCancelledTemplate,
+            contact.displayName,
+        )
+        contactMatchMessage = message
+        ttsManager.speak(message)
+    }
+
     fun showNoContactMatch(spokenName: String) {
         contactName = ""
         contactResolution = ContactResolutionState.NoMatch(spokenName)
-        contactMatchMessage = context.getString(R.string.contact_no_match, spokenName)
+        contactMatchMessage = String.format(Locale.getDefault(), contactNoMatchTemplate, spokenName)
         ttsManager.speak(contactMatchMessage.orEmpty())
     }
 
     fun requestNameAgain() {
+        confirmationPromptGeneration++
+        confirmationListening = false
+        pendingConfirmationAudioStart = false
+        pendingConfirmationPermissionRequest = false
+        voiceYesBlinking = false
+        speechRecognitionManager.stopListening()
+        ttsManager.stop()
         contactName = ""
         contactResolution = ContactResolutionState.NoMatch(pendingSpokenNames.firstOrNull().orEmpty())
-        contactMatchMessage = context.getString(R.string.contact_try_again)
-        ttsManager.speak(contactMatchMessage.orEmpty())
+        contactMatchMessage = contactTryAgainText
+        ttsManager.speak(contactTryAgainText)
     }
 
     suspend fun matchDeviceContacts(spokenNames: List<String>) {
@@ -197,21 +306,13 @@ fun SahayogiSetupScreen() {
             }
             when (result) {
                 ContactMatchResult.NoMatch -> showNoContactMatch(spokenNames.firstOrNull().orEmpty())
-                is ContactMatchResult.Unique -> {
-                    contactResolution = ContactResolutionState.Confirming(result.contact)
-                    ttsManager.speak(
-                        context.getString(
-                            R.string.contact_confirmation_message,
-                            result.contact.displayName,
-                        ),
-                    )
-                }
+                is ContactMatchResult.Unique -> showContactConfirmation(result.contact)
                 is ContactMatchResult.Multiple -> {
                     contactResolution = ContactResolutionState.Choosing(
                         contacts = result.contacts,
                         totalCount = result.totalCount,
                     )
-                    ttsManager.speak(context.getString(R.string.contact_choice_question))
+                    ttsManager.speak(contactChoiceQuestionText)
                 }
             }
         } catch (e: CancellationException) {
@@ -245,6 +346,17 @@ fun SahayogiSetupScreen() {
 
     fun handleSpeechAlternatives(alternatives: List<String>) {
         val currentResolution = contactResolution
+        if (currentResolution is ContactResolutionState.Confirming) {
+            if (!confirmationListening) return
+            confirmationListening = false
+            when (ConfirmationResponseParser.parse(alternatives)) {
+                ConfirmationResponse.YES -> voiceYesBlinking = true
+                ConfirmationResponse.NO -> cancelContactConfirmationByVoice()
+                ConfirmationResponse.UNCLEAR -> handleUnclearConfirmation()
+            }
+            return
+        }
+
         if (currentResolution is ContactResolutionState.Choosing) {
             val selectedContact = ContactMatcher.selectFromSpeech(
                 alternatives = alternatives.flatMap { alternative ->
@@ -295,15 +407,7 @@ fun SahayogiSetupScreen() {
                         contactResolution = ContactResolutionState.Failed(contactPickerErrorText)
                         contactMatchMessage = contactPickerErrorText
                     } else {
-                        contactName = ""
-                        contactResolution = ContactResolutionState.Confirming(selectedContact)
-                        contactMatchMessage = null
-                        ttsManager.speak(
-                            context.getString(
-                                R.string.contact_confirmation_message,
-                                selectedContact.displayName,
-                            ),
-                        )
+                        showContactConfirmation(selectedContact)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -326,27 +430,78 @@ fun SahayogiSetupScreen() {
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         microphoneGranted = granted
+        val shouldStartConfirmation = pendingConfirmationPermissionRequest
+        pendingConfirmationPermissionRequest = false
         val shouldStartVoice = pendingVoicePermissionRequest
         pendingVoicePermissionRequest = false
-        if (granted && shouldStartVoice) {
-            voicePermissionError = null
-            speechRecognitionManager.startListening(
-                if (contactResolution is ContactResolutionState.Choosing) {
-                    contactChoicePrompt
-                } else {
-                    voicePrompt
-                },
-                micTapAtMs = voiceTapAtMs,
-            )
-        } else if (!granted && shouldStartVoice) {
-            voicePermissionError = microphonePermissionDeniedText
+        when {
+            shouldStartConfirmation && granted -> startContactConfirmationListening()
+            shouldStartConfirmation -> {
+                confirmationListening = false
+                contactMatchMessage = contactConfirmationUnavailableText
+            }
+            granted && shouldStartVoice -> {
+                voicePermissionError = null
+                speechRecognitionManager.startListening(
+                    if (contactResolution is ContactResolutionState.Choosing) {
+                        contactChoicePrompt
+                    } else {
+                        voicePrompt
+                    },
+                    micTapAtMs = voiceTapAtMs,
+                )
+            }
+            !granted && shouldStartVoice -> voicePermissionError = microphonePermissionDeniedText
         }
+    }
+
+    LaunchedEffect(pendingConfirmationAudioStart) {
+        if (!pendingConfirmationAudioStart) return@LaunchedEffect
+        pendingConfirmationAudioStart = false
+        if (contactResolution !is ContactResolutionState.Confirming) return@LaunchedEffect
+        if (microphoneGranted) {
+            startContactConfirmationListening()
+        } else {
+            pendingConfirmationPermissionRequest = true
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(voiceYesBlinking) {
+        if (!voiceYesBlinking) return@LaunchedEffect
+        delay(650.milliseconds)
+        val confirmedContact = (contactResolution as? ContactResolutionState.Confirming)?.contact
+        if (confirmedContact != null) {
+            acceptContact(confirmedContact)
+            if (isServiceConnected) {
+                GuideOrchestrator.startWhatsAppVideoCall(
+                    context = context,
+                    contactName = confirmedContact.displayName,
+                    goToHome = true,
+                )
+            } else {
+                contactMatchMessage = homeStatusNeededBody
+                ttsManager.speak(homeStatusNeededBody)
+            }
+        }
+        voiceYesBlinking = false
     }
 
     LaunchedEffect(speechRecognitionState.alternatives) {
         val alternatives = speechRecognitionState.alternatives
         if (alternatives.isNotEmpty()) {
             handleSpeechAlternatives(alternatives)
+        }
+    }
+
+    LaunchedEffect(speechRecognitionState.error, confirmationListening) {
+        val error = speechRecognitionState.error
+        if (!confirmationListening || error == null) return@LaunchedEffect
+        confirmationListening = false
+        if (error == SpeechRecognitionError.NO_MATCH) {
+            handleUnclearConfirmation()
+        } else {
+            contactMatchMessage = contactConfirmationUnavailableText
         }
     }
 
@@ -364,7 +519,13 @@ fun SahayogiSetupScreen() {
     val recognizedText = speechRecognitionState.recognizedText
     val voiceStatusText = when {
         voicePermissionError != null -> voicePermissionError
-        speechRecognitionState.isListening -> stringResource(R.string.guide_listening)
+        speechRecognitionState.isListening -> stringResource(
+            if (contactResolution is ContactResolutionState.Confirming) {
+                R.string.contact_confirmation_listening
+            } else {
+                R.string.guide_listening
+            },
+        )
         recognitionErrorText != null -> stringResource(R.string.guide_voice_error, recognitionErrorText)
         recognizedText != null -> stringResource(
             R.string.guide_voice_heard,
@@ -402,6 +563,7 @@ fun SahayogiSetupScreen() {
             voiceStatusText = voiceStatusText,
             contactResolution = contactResolution,
             contactMatchMessage = contactMatchMessage,
+            isConfirmingYes = voiceYesBlinking,
             onContactNameChange = {
                 contactName = it
                 contactResolution = ContactResolutionState.Idle

@@ -1,5 +1,7 @@
 package com.example.sahayogi_sathi.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,9 +30,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +59,7 @@ fun HomeScreen(
     voiceStatusText: String?,
     contactResolution: ContactResolutionState,
     contactMatchMessage: String?,
+    isConfirmingYes: Boolean,
     onContactNameChange: (String) -> Unit,
     onVoiceInput: () -> Unit,
     onSelectContactPreset: (String) -> Unit,
@@ -65,6 +72,18 @@ fun HomeScreen(
     onStopGuidance: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val yesButtonBlink = remember { Animatable(0f) }
+    LaunchedEffect(isConfirmingYes) {
+        if (isConfirmingYes) {
+            repeat(2) {
+                yesButtonBlink.animateTo(1f, animationSpec = tween(150))
+                yesButtonBlink.animateTo(0f, animationSpec = tween(150))
+            }
+        } else {
+            yesButtonBlink.snapTo(0f)
+        }
+    }
+
     val micContentDescription = stringResource(
         when {
             isListening -> R.string.guide_stop_listening
@@ -264,15 +283,40 @@ fun HomeScreen(
                     onDismissRequest = onRejectContact,
                     title = { Text(stringResource(R.string.contact_confirmation_title)) },
                     text = {
-                        Text(
-                            stringResource(
-                                R.string.contact_confirmation_message,
-                                confirmation.contact.displayName,
-                            ),
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                stringResource(
+                                    R.string.contact_confirmation_message,
+                                    confirmation.contact.displayName,
+                                ),
+                            )
+                            if (isListening) {
+                                Text(
+                                    stringResource(R.string.contact_confirmation_listening),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            contactMatchMessage?.let { message ->
+                                Text(message, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
                     },
                     confirmButton = {
-                        androidx.compose.material3.TextButton(onClick = onConfirmContact) {
+                        val blinkScale = 1f + (0.12f * yesButtonBlink.value)
+                        androidx.compose.material3.TextButton(
+                            onClick = onConfirmContact,
+                            colors = ButtonDefaults.textButtonColors(
+                                containerColor = lerp(
+                                    Color.Transparent,
+                                    MaterialTheme.colorScheme.primaryContainer,
+                                    yesButtonBlink.value,
+                                ),
+                            ),
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = blinkScale
+                                scaleY = blinkScale
+                            },
+                        ) {
                             Text(stringResource(R.string.contact_confirmation_yes))
                         }
                     },
