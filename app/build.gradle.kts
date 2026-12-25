@@ -20,7 +20,7 @@ fun String.escapeForBuildConfig(): String =
 
 val llmApiKey = localProps.getProperty("LLM_API_KEY", "").escapeForBuildConfig()
 val llmProvider = localProps.getProperty("LLM_PROVIDER", "GEMINI").escapeForBuildConfig()
-val llmModel = localProps.getProperty("LLM_MODEL", "gemini-2.5-flash").escapeForBuildConfig()
+val llmModel = localProps.getProperty("LLM_MODEL", "gemini-3.5-flash-lite").escapeForBuildConfig()
 val llmBaseUrl = localProps.getProperty("LLM_BASE_URL", "").escapeForBuildConfig()
 
 android {

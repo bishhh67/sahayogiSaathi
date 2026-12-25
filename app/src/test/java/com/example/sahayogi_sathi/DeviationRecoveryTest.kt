@@ -3,6 +3,8 @@ package com.example.sahayogi_sathi
 import com.example.sahayogi_sathi.engine.DeviationDetector
 import com.example.sahayogi_sathi.engine.DeviationEvent
 import com.example.sahayogi_sathi.engine.DeviationType
+import com.example.sahayogi_sathi.llm.LlmConfig
+import com.example.sahayogi_sathi.llm.LlmProvider
 import com.example.sahayogi_sathi.llm.LlmRecoveryClient
 import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.RecoveryActionParser
@@ -10,6 +12,7 @@ import com.example.sahayogi_sathi.model.RecoveryStatus
 import com.example.sahayogi_sathi.model.UiNodeSnapshot
 import com.example.sahayogi_sathi.model.UiScreenSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -128,6 +131,50 @@ class DeviationRecoveryTest {
 
         assertEquals(RecoveryStatus.RESUME_RULE, action.status)
         assertEquals(GuideOverlayType.NONE, action.overlayType)
+    }
+
+    @Test
+    fun geminiDefaultModelIsGemini35FlashLite() {
+        assertEquals("gemini-3.5-flash-lite", LlmConfig.defaultModelFor(LlmProvider.GEMINI))
+        assertEquals("gemini-3.5-flash-lite", LlmConfig(model = "").let {
+            LlmConfig.defaultModelFor(LlmProvider.GEMINI)
+        })
+    }
+
+    @Test
+    fun geminiParserExtractsJsonAndSkipsThoughtParts() {
+        val rawResponse = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {"text": "thinking...", "thought": true},
+                      {"text": "{\"status\":\"RECOVER\",\"speak\":\"Tap Back.\",\"overlayType\":\"NONE\",\"targetNodeId\":null,\"fallbackBounds\":null,\"autofillText\":null,\"reason\":\"Wrong app\"}"}
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val extracted = LlmRecoveryClient.extractGeminiText(rawResponse)
+        val parsed = RecoveryActionParser.parse(extracted)
+
+        assertEquals(RecoveryStatus.RECOVER, parsed.status)
+        assertEquals("Tap Back.", parsed.speak)
+    }
+
+    @Test
+    fun secretSanitizerRedactsApiKeysFromUrlsAndBodies() {
+        val secret = "AIzaSyTestSecretKey123"
+        val raw = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$secret failed for $secret"
+
+        val sanitized = LlmRecoveryClient.sanitizeSecrets(raw, secret)
+
+        assertFalse(sanitized.contains(secret))
+        assertTrue(sanitized.contains("key=<REDACTED>"))
+        assertFalse(LlmRecoveryClient.LOCAL_FALLBACK_SOURCE.contains("Exception"))
     }
 
     private fun snapshot(packageName: String) = UiScreenSnapshot(

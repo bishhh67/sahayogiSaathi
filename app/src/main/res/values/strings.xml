@@ -40,8 +40,6 @@
     <string name="btn_stop_guidance">Stop Guidance</string>
     <string name="guide_step_label">Current step: %1$s</string>
     <string name="guide_instruction_label">"%1$s"</string>
-    <string name="guide_recovery_source">Recovery source: %1$s</string>
-    <string name="guide_recovery_reason">Reason: %1$s</string>
     <string name="guide_speak_goal">Speak a goal</string>
     <string name="guide_stop_listening">Stop listening</string>
     <string name="guide_listening">Listening… Say who you want to call.</string>

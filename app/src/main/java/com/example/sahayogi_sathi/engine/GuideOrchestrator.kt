@@ -111,7 +111,7 @@ object GuideOrchestrator {
             Log.e(TAG, "Failed to load flow asset: ${e.message}", e)
             _state.value = GuideSessionState(
                 contactName = cleanedContact,
-                statusMessage = "Failed to load flow: ${e.message}",
+                statusMessage = "Could not start guidance. Please try again.",
             )
             return false
         }
@@ -393,7 +393,7 @@ object GuideOrchestrator {
         _state.value = _state.value.copy(
             isRecovering = true,
             currentPackage = deviation.actualPackage,
-            statusMessage = "Deviation detected in ${deviation.actualPackage}. Finding recovery step…",
+            statusMessage = "You left WhatsApp. Finding the best way back…",
             recoveryReason = deviation.reason,
         )
 
@@ -507,7 +507,7 @@ object GuideOrchestrator {
                     currentInstruction = spokenText,
                     recoverySource = source,
                     recoveryReason = action.reason.ifBlank { _state.value.recoveryReason },
-                    statusMessage = "Recovery active ($source)",
+                    statusMessage = "Guiding you back to WhatsApp.",
                 )
 
                 // If LLM explicitly requested autofilling a visible search field
@@ -540,7 +540,7 @@ object GuideOrchestrator {
                 is AutofillResult.Success -> {
                     Log.i(TAG, "Smart search autofill succeeded via ${result.method}")
                     _state.value = _state.value.copy(
-                        autofillStatus = "Autofilled \"$query\" (${result.method})",
+                        autofillStatus = "Typed \"$query\" in the search bar.",
                     )
                     delay(POST_AUTOFILL_REFRESH_DELAY_MS)
                     if (_state.value.isRunning && !SathiAccessibilityService.isNotificationShadeOpen.value) {
@@ -551,7 +551,7 @@ object GuideOrchestrator {
                 is AutofillResult.ExpandedOnly -> {
                     Log.w(TAG, "Search bar expanded only: ${result.reason}")
                     _state.value = _state.value.copy(
-                        autofillStatus = "Search opened; please type \"$query\"",
+                        autofillStatus = "Search opened; please type \"$query\".",
                     )
                     ttsManager?.speak("I opened the search bar. Please type $query.")
                 }
@@ -559,7 +559,7 @@ object GuideOrchestrator {
                 is AutofillResult.Failed -> {
                     Log.w(TAG, "Search autofill failed: ${result.reason}")
                     _state.value = _state.value.copy(
-                        autofillStatus = "Autofill failed: ${result.reason}",
+                        autofillStatus = "Please tap the blinking search bar and type \"$query\".",
                     )
                     ttsManager?.speak("Please tap the blinking search bar and type $query.")
                 }

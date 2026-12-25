@@ -1,7 +1,7 @@
 package com.example.sahayogi_sathi.llm
 
-import android.util.Log
 import android.os.SystemClock
+import android.util.Log
 import com.example.sahayogi_sathi.BuildConfig
 import com.example.sahayogi_sathi.engine.DeviationEvent
 import com.example.sahayogi_sathi.engine.DeviationType
@@ -9,13 +9,13 @@ import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.RecoveryAction
 import com.example.sahayogi_sathi.model.RecoveryActionParser
 import com.example.sahayogi_sathi.model.RecoveryStatus
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 
 enum class LlmProvider {
     GEMINI,
@@ -36,16 +36,20 @@ data class LlmConfig(
     val apiKey: String = BuildConfig.LLM_API_KEY,
     val provider: LlmProvider = LlmProvider.fromConfig(BuildConfig.LLM_PROVIDER),
     val model: String = BuildConfig.LLM_MODEL.ifBlank {
-        if (LlmProvider.fromConfig(BuildConfig.LLM_PROVIDER) == LlmProvider.GEMINI) {
-            "gemini-2.5-flash"
-        } else {
-            "gpt-4o-mini"
-        }
+        defaultModelFor(LlmProvider.fromConfig(BuildConfig.LLM_PROVIDER))
     },
     val baseUrl: String = BuildConfig.LLM_BASE_URL,
 ) {
     val isConfigured: Boolean
         get() = apiKey.isNotBlank() && !apiKey.equals("your_api_key_here", ignoreCase = true)
+
+    companion object {
+        const val DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+        const val DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+
+        fun defaultModelFor(provider: LlmProvider): String =
+            if (provider == LlmProvider.GEMINI) DEFAULT_GEMINI_MODEL else DEFAULT_OPENAI_MODEL
+    }
 }
 
 data class RecoveryResult(
@@ -53,6 +57,11 @@ data class RecoveryResult(
     val source: String,
     val usedFallback: Boolean,
 )
+
+private class LlmHttpException(
+    val statusCode: Int,
+    val responseBody: String,
+) : IllegalStateException("HTTP $statusCode from LLM endpoint")
 
 /**
  * Calls either the Gemini REST API or an OpenAI-compatible chat-completions endpoint
@@ -69,7 +78,11 @@ class LlmRecoveryClient(
     ): RecoveryResult {
         val startedAtMs = SystemClock.elapsedRealtime()
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "llm_call_start_elapsed_ms=$startedAtMs provider=${config.provider} configured=${config.isConfigured}")
+            Log.d(
+                TAG,
+                "llm_call_start_elapsed_ms=$startedAtMs provider=${config.provider} " +
+                    "model=${config.model} configured=${config.isConfigured}",
+            )
         }
         return withContext(Dispatchers.IO) {
             try {
@@ -77,7 +90,7 @@ class LlmRecoveryClient(
                     Log.i(TAG, "LLM_API_KEY not configured; returning local fallback recovery action")
                     return@withContext RecoveryResult(
                         action = buildLocalFallback(deviation),
-                        source = "Local fallback (no API key)",
+                        source = LOCAL_FALLBACK_SOURCE,
                         usedFallback = true,
                     )
                 }
@@ -95,11 +108,28 @@ class LlmRecoveryClient(
                         source = "LLM (${config.provider.name})",
                         usedFallback = false,
                     )
-                } catch (e: Exception) {
-                    Log.w(TAG, "LLM recovery failed (${e.javaClass.simpleName}); using local fallback")
+                } catch (e: LlmHttpException) {
+                    val safeBody = sanitizeSecrets(e.responseBody, config.apiKey)
+                    Log.e(
+                        TAG,
+                        "LLM recovery HTTP error: model=${config.model} status=${e.statusCode} body=$safeBody",
+                        e,
+                    )
                     RecoveryResult(
                         action = buildLocalFallback(deviation),
-                        source = "Local fallback (${e.javaClass.simpleName})",
+                        source = LOCAL_FALLBACK_SOURCE,
+                        usedFallback = true,
+                    )
+                } catch (e: Exception) {
+                    val safeMessage = sanitizeSecrets(e.message.orEmpty(), config.apiKey)
+                    Log.e(
+                        TAG,
+                        "LLM recovery failed (${e.javaClass.simpleName}): $safeMessage",
+                        e,
+                    )
+                    RecoveryResult(
+                        action = buildLocalFallback(deviation),
+                        source = LOCAL_FALLBACK_SOURCE,
                         usedFallback = true,
                     )
                 }
@@ -144,11 +174,7 @@ class LlmRecoveryClient(
         }
 
         val responseJson = postJson(urlWithKey, body.toString(), headers = emptyMap())
-        val root = JSONObject(responseJson)
-        val candidates = root.getJSONArray("candidates")
-        val content = candidates.getJSONObject(0).getJSONObject("content")
-        val parts = content.getJSONArray("parts")
-        return parts.getJSONObject(0).getString("text")
+        return extractGeminiText(responseJson)
     }
 
     private fun callOpenAiCompatible(prompt: RecoveryPrompt): String {
@@ -207,7 +233,7 @@ class LlmRecoveryClient(
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val bodyText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code from LLM endpoint")
+                throw LlmHttpException(statusCode = code, responseBody = bodyText)
             }
             return bodyText
         } finally {
@@ -252,5 +278,41 @@ class LlmRecoveryClient(
         private const val TAG = "SathiLlmRecovery"
         private const val CONNECT_TIMEOUT_MS = 8_000
         private const val READ_TIMEOUT_MS = 12_000
+        internal const val LOCAL_FALLBACK_SOURCE = "Local guidance"
+        private val QUERY_KEY_PATTERN = Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE)
+
+        internal fun extractGeminiText(responseJson: String): String {
+            val root = JSONObject(responseJson)
+            val candidates = root.optJSONArray("candidates")
+                ?: throw IllegalStateException("Gemini response missing candidates: $responseJson")
+            if (candidates.length() == 0) {
+                throw IllegalStateException("Gemini response had empty candidates: $responseJson")
+            }
+            val content = candidates.getJSONObject(0).optJSONObject("content")
+                ?: throw IllegalStateException("Gemini response missing content: $responseJson")
+            val parts = content.optJSONArray("parts")
+                ?: throw IllegalStateException("Gemini response missing parts: $responseJson")
+
+            var fallbackText: String? = null
+            for (index in 0 until parts.length()) {
+                val part = parts.optJSONObject(index) ?: continue
+                val text = part.optString("text", "")
+                if (text.isBlank()) continue
+                if (!part.optBoolean("thought", false)) {
+                    return text
+                }
+                if (fallbackText == null) fallbackText = text
+            }
+            return fallbackText
+                ?: throw IllegalStateException("Gemini response missing text part: $responseJson")
+        }
+
+        internal fun sanitizeSecrets(text: String, apiKey: String): String {
+            var sanitized = text.replace(QUERY_KEY_PATTERN, "$1<REDACTED>")
+            if (apiKey.isNotBlank()) {
+                sanitized = sanitized.replace(apiKey, "<REDACTED>")
+            }
+            return sanitized
+        }
     }
 }

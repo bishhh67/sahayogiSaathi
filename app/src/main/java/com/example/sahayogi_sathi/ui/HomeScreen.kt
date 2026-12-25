@@ -519,20 +519,6 @@ private fun GuideSessionCard(
                     color = MaterialTheme.colorScheme.secondary,
                 )
             }
-            if (!guideState.recoverySource.isNullOrBlank()) {
-                Text(
-                    text = stringResource(R.string.guide_recovery_source, guideState.recoverySource),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-            if (!guideState.recoveryReason.isNullOrBlank()) {
-                Text(
-                    text = stringResource(R.string.guide_recovery_reason, guideState.recoveryReason),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
