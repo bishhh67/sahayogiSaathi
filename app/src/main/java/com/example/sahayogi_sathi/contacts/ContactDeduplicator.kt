@@ -77,6 +77,18 @@ object ContactDeduplicator {
                     phoneNumber = members.firstNotNullOfOrNull { it.phoneNumber.takeIf(String::isNotBlank) }
                         ?: numbers.firstOrNull().orEmpty(),
                     phoneNumbers = numbers,
+                    firstName = members.firstNotNullOfOrNull { it.firstName.takeIf(String::isNotBlank) }
+                        ?.let(::formatDisplayName)
+                        .orEmpty(),
+                    middleName = members.firstNotNullOfOrNull { it.middleName.takeIf(String::isNotBlank) }
+                        ?.let(::formatDisplayName)
+                        .orEmpty(),
+                    lastName = members.firstNotNullOfOrNull { it.lastName.takeIf(String::isNotBlank) }
+                        ?.let(::formatDisplayName)
+                        .orEmpty(),
+                    nickname = members.firstNotNullOfOrNull { it.nickname.takeIf(String::isNotBlank) }
+                        ?.let(::formatDisplayName)
+                        .orEmpty(),
                 )
             }
             .sortedBy { it.displayName.lowercase(Locale.ROOT) }

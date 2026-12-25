@@ -136,6 +136,53 @@ class ContactMatcherTest {
         )
     }
 
+    @Test
+    fun vishleshanPortalMatchesBishleshanPoudel() {
+        val expected = contact(1, "Bishleshan Poudel")
+        val contacts = listOf(expected, contact(2, "Ramesh Thapa"))
+
+        val extracted = com.example.sahayogi_sathi.speech.VoiceGoalParser.extractContactName("call vishleshan portal")
+        assertEquals("vishleshan portal", extracted)
+        assertEquals(ContactMatchResult.Unique(expected), ContactMatcher.match(listOf(extracted), contacts))
+    }
+
+    @Test
+    fun strongFirstNameWithWeakSurnameStillOffersContact() {
+        val expected = contact(1, "Bishleshan Poudel")
+        val contacts = listOf(expected, contact(2, "Ramesh Thapa"))
+
+        val result = ContactMatcher.match(listOf("Bishleshan Xyz"), contacts)
+
+        assertEquals(ContactMatchResult.Unique(expected), result)
+    }
+
+    @Test
+    fun matchesCachedNicknameMiddleAndStructuredNames() {
+        val contact = PhoneContact(
+            id = 1L,
+            displayName = "Uncle Bishu",
+            phoneNumber = "+9779800000001",
+            firstName = "Bishleshan",
+            middleName = "Raj",
+            lastName = "Poudel",
+            nickname = "Bishu",
+        )
+        val other = contact(2, "Anita Gurung")
+        val contacts = listOf(contact, other)
+
+        assertEquals(ContactMatchResult.Unique(contact), ContactMatcher.match(listOf("Bishu"), contacts))
+        assertEquals(ContactMatchResult.Unique(contact), ContactMatcher.match(listOf("vishleshan portal"), contacts))
+        assertEquals(ContactMatchResult.Unique(contact), ContactMatcher.match(listOf("Raj"), contacts))
+    }
+
+    @Test
+    fun unrelatedNameDoesNotMatchBishleshanPoudel() {
+        val contacts = listOf(contact(1, "Bishleshan Poudel"))
+
+        assertEquals(ContactMatchResult.NoMatch, ContactMatcher.match(listOf("Ramesh Thapa"), contacts))
+        assertEquals(ContactMatchResult.NoMatch, ContactMatcher.match(listOf("Sita"), contacts))
+    }
+
     private fun contact(id: Long, name: String) = PhoneContact(
         id = id,
         displayName = name,

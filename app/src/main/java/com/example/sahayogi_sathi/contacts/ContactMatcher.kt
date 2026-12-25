@@ -8,12 +8,25 @@ data class PhoneContact(
     val displayName: String,
     val phoneNumber: String,
     val phoneNumbers: List<String> = listOf(phoneNumber),
+    val firstName: String = "",
+    val middleName: String = "",
+    val lastName: String = "",
+    val nickname: String = "",
+)
+
+internal data class PreparedToken(
+    val normalized: String,
+    val phoneticKey: String,
+    val soundex: String,
 )
 
 data class PreparedPhoneContact internal constructor(
     val contact: PhoneContact,
     internal val normalizedName: String,
     internal val tokens: List<String>,
+    internal val firstNameTokens: List<PreparedToken>,
+    internal val dictionaryTokens: List<PreparedToken>,
+    internal val normalizedVariants: List<String>,
 )
 
 sealed interface ContactMatchResult {
@@ -119,16 +132,19 @@ object ContactMatcher {
     }
 
     private fun scoreName(query: String, contact: PreparedPhoneContact): Int {
-        if (query.replace(" ", "") == contact.normalizedName.replace(" ", "")) {
+        val compactQuery = query.replace(" ", "")
+        if (contact.normalizedVariants.any { it.replace(" ", "") == compactQuery }) {
             return EXACT_NAME_SCORE
         }
 
-        val queryTokens = query.split(' ').filter(String::isNotBlank)
-        val contactTokens = contact.tokens
-        if (queryTokens.isEmpty() || contactTokens.isEmpty()) return 0
+        val queryTokens = query.split(' ')
+            .filter(String::isNotBlank)
+            .map(::prepareToken)
+        val contactDictionary = contact.dictionaryTokens
+        if (queryTokens.isEmpty() || contactDictionary.isEmpty()) return 0
 
         val tokenScores = queryTokens.map { queryToken ->
-            contactTokens.maxOf { contactToken -> scoreToken(queryToken, contactToken) }
+            contactDictionary.maxOf { contactToken -> scoreToken(queryToken, contactToken) }
         }
         if (queryTokens.size == 1) {
             val score = tokenScores.single()
@@ -138,8 +154,12 @@ object ContactMatcher {
                 score - SINGLE_TOKEN_MATCH_PENALTY
             }
         }
+
+        val matchesVariantLength = contact.normalizedVariants.any { variant ->
+            variant.split(' ').count(String::isNotBlank) == queryTokens.size
+        }
         if (tokenScores.all { it == EXACT_TOKEN_SCORE }) {
-            return if (queryTokens.size == contactTokens.size) {
+            return if (matchesVariantLength) {
                 ALL_TOKENS_SCORE
             } else {
                 PARTIAL_FULL_NAME_SCORE
@@ -147,39 +167,70 @@ object ContactMatcher {
         }
 
         val matchedTokens = tokenScores.count { it >= MIN_TOKEN_SCORE }
-        if (matchedTokens == 0) return 0
-        val score = (tokenScores.sum() / queryTokens.size) * matchedTokens / queryTokens.size
-        return if (queryTokens.size == contactTokens.size) {
-            score
+        val baseScore = if (matchedTokens > 0) {
+            val weighted = (tokenScores.sum() / queryTokens.size) * matchedTokens / queryTokens.size
+            if (matchesVariantLength) weighted else weighted - PARTIAL_FULL_NAME_PENALTY
         } else {
-            score - PARTIAL_FULL_NAME_PENALTY
+            0
         }
+
+        val firstNameScore = contact.firstNameTokens.maxOfOrNull { firstToken ->
+            scoreToken(queryTokens.first(), firstToken)
+        } ?: 0
+        val strongFirstNameFallback = if (firstNameScore >= STRONG_FIRST_NAME_THRESHOLD) {
+            val weakSurnameBonus = (tokenScores.drop(1).maxOrNull() ?: 0) / 10
+            STRONG_FIRST_NAME_FALLBACK_SCORE + weakSurnameBonus
+        } else {
+            0
+        }
+
+        return maxOf(baseScore, strongFirstNameFallback)
     }
 
-    private fun scoreToken(query: String, contactToken: String): Int {
-        if (query == contactToken) return EXACT_TOKEN_SCORE
-        if (query.length < MIN_PHONETIC_TOKEN_LENGTH ||
-            contactToken.length < MIN_PHONETIC_TOKEN_LENGTH
+    private fun scoreToken(query: PreparedToken, contactToken: PreparedToken): Int {
+        if (query.normalized == contactToken.normalized) return EXACT_TOKEN_SCORE
+        if (query.normalized.length < MIN_PHONETIC_TOKEN_LENGTH ||
+            contactToken.normalized.length < MIN_PHONETIC_TOKEN_LENGTH
         ) {
             return 0
         }
-        if (nepaliPhoneticKey(query) == nepaliPhoneticKey(contactToken)) {
+        if (query.phoneticKey.length >= MIN_PHONETIC_TOKEN_LENGTH &&
+            query.phoneticKey == contactToken.phoneticKey
+        ) {
             return NEPALI_PHONETIC_MATCH_SCORE
         }
 
-        val distance = editDistance(query, contactToken)
-        val allowedDistance = when (minOf(query.length, contactToken.length)) {
+        val spellingScore = bestEditDistanceScore(query.normalized, contactToken.normalized, SPELLING_MATCH_SCORE)
+        val phoneticSpellingScore = if (
+            query.phoneticKey.length >= MIN_PHONETIC_TOKEN_LENGTH &&
+            contactToken.phoneticKey.length >= MIN_PHONETIC_TOKEN_LENGTH
+        ) {
+            bestEditDistanceScore(query.phoneticKey, contactToken.phoneticKey, PHONETIC_SPELLING_MATCH_SCORE)
+        } else {
+            0
+        }
+        val phoneticSoundexScore = if (
+            query.soundex.isNotEmpty() && query.soundex == contactToken.soundex
+        ) {
+            PHONETIC_MATCH_SCORE
+        } else {
+            0
+        }
+        return maxOf(spellingScore, phoneticSpellingScore, phoneticSoundexScore)
+    }
+
+    private fun bestEditDistanceScore(left: String, right: String, baseScore: Int): Int {
+        val distance = editDistance(left, right)
+        val allowedDistance = when (minOf(left.length, right.length)) {
             in 0..4 -> 1
             in 5..8 -> 2
             else -> 3
         }
-        val spellingScore = if (distance in 1..allowedDistance) {
-            SPELLING_MATCH_SCORE - ((distance - 1) * SPELLING_DISTANCE_PENALTY)
-        } else 0
-        val phoneticScore = if (soundex(query) == soundex(contactToken)) {
-            PHONETIC_MATCH_SCORE
-        } else 0
-        return maxOf(spellingScore, phoneticScore)
+        return if (distance in 1..allowedDistance) {
+            baseScore - ((distance - 1) * SPELLING_DISTANCE_PENALTY)
+        } else {
+            0
+        }
     }
 
     private fun normalizeName(value: String): String =
@@ -190,20 +241,62 @@ object ContactMatcher {
             .trim()
             .replace(MULTIPLE_SPACES, " ")
 
+    private fun prepareToken(token: String): PreparedToken {
+        val phonetic = nepaliPhoneticKey(token)
+        return PreparedToken(
+            normalized = token,
+            phoneticKey = phonetic,
+            soundex = soundex(phonetic.ifEmpty { token }),
+        )
+    }
+
     private fun nepaliPhoneticKey(value: String): String =
         value.lowercase(Locale.ROOT)
-            .replace("ou", "o")
-            .replace("au", "o")
+            .replace(OU_OR_AU, "o")
+            .replace(EXTRA_R_AFTER_VOWEL, "$1")
             .replace("sh", "s")
             .replace('v', 'b')
+            .replace('t', 'd')
 
     private fun prepareContact(contact: PhoneContact): PreparedPhoneContact? {
-        val normalizedName = normalizeName(contact.displayName)
-        if (normalizedName.isBlank()) return null
+        val normalizedDisplay = normalizeName(contact.displayName)
+        val normalizedFirst = normalizeName(contact.firstName)
+        val normalizedMiddle = normalizeName(contact.middleName)
+        val normalizedLast = normalizeName(contact.lastName)
+        val normalizedNickname = normalizeName(contact.nickname)
+
+        val structuredFull = listOf(normalizedFirst, normalizedMiddle, normalizedLast)
+            .filter(String::isNotBlank)
+            .joinToString(" ")
+        val firstLast = listOf(normalizedFirst, normalizedLast)
+            .filter(String::isNotBlank)
+            .joinToString(" ")
+
+        val variants = listOf(normalizedDisplay, structuredFull, firstLast, normalizedNickname)
+            .filter(String::isNotBlank)
+            .distinct()
+        val primaryName = variants.firstOrNull() ?: return null
+
+        val displayTokens = primaryName.split(' ').filter(String::isNotBlank)
+        val dictionaryTokens = variants
+            .flatMap { it.split(' ') }
+            .filter(String::isNotBlank)
+            .distinct()
+            .map(::prepareToken)
+
+        val firstNameTokens = normalizedFirst
+            .split(' ')
+            .filter(String::isNotBlank)
+            .ifEmpty { listOfNotNull(displayTokens.firstOrNull()) }
+            .map(::prepareToken)
+
         return PreparedPhoneContact(
             contact = contact,
-            normalizedName = normalizedName,
-            tokens = normalizedName.split(' ').filter(String::isNotBlank),
+            normalizedName = primaryName,
+            tokens = displayTokens,
+            firstNameTokens = firstNameTokens,
+            dictionaryTokens = dictionaryTokens,
+            normalizedVariants = variants,
         )
     }
 
@@ -274,15 +367,20 @@ object ContactMatcher {
     private const val SINGLE_TOKEN_MATCH_PENALTY = 12
     private const val PARTIAL_FULL_NAME_SCORE = 84
     private const val PARTIAL_FULL_NAME_PENALTY = 12
+    private const val STRONG_FIRST_NAME_THRESHOLD = 88
+    private const val STRONG_FIRST_NAME_FALLBACK_SCORE = 70
     private const val EXACT_TOKEN_SCORE = 100
     private const val PHONETIC_MATCH_SCORE = 84
     private const val NEPALI_PHONETIC_MATCH_SCORE = 90
     private const val SPELLING_MATCH_SCORE = 88
+    private const val PHONETIC_SPELLING_MATCH_SCORE = 86
     private const val SPELLING_DISTANCE_PENALTY = 8
     private const val MIN_TOKEN_SCORE = 70
     private const val ORDINAL_CHOICE_SCORE = 120
     private val DIACRITICS = Regex("\\p{M}+")
     private val NON_NAME_CHARACTERS = Regex("[^\\p{L}\\p{N}]+")
     private val MULTIPLE_SPACES = Regex("\\s+")
+    private val OU_OR_AU = Regex("ou|au")
+    private val EXTRA_R_AFTER_VOWEL = Regex("([aeiou])r")
     private val SILENT_SOUNDEX_LETTERS = setOf('h', 'w')
 }
