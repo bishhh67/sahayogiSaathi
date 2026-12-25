@@ -21,6 +21,7 @@ class TtsManager(context: Context) {
     private var pendingUtterance: PendingUtterance? = null
     private var isReady = false
     private val requestedAtByUtterance = ConcurrentHashMap<String, Long>()
+    private val startedAtByUtterance = ConcurrentHashMap<String, Long>()
 
     init {
         initialize()
@@ -28,6 +29,9 @@ class TtsManager(context: Context) {
 
     private fun initialize() {
         val startedAtMs = SystemClock.elapsedRealtime()
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "tts_initialization_start_elapsed_ms=$startedAtMs")
+        }
         try {
             tts = TextToSpeech(appContext) { status ->
                 if (status != TextToSpeech.SUCCESS) {
@@ -79,11 +83,12 @@ class TtsManager(context: Context) {
                     .maxByOrNull { it.quality }
                 if (offlineVoice != null) {
                     engine.voice = offlineVoice
-                    if (BuildConfig.DEBUG) {
-                        Log.d(TAG, "preferred_offline_voice=${offlineVoice.name}")
-                    }
-                } else if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "offline_english_voice_unavailable")
+                }
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        TAG,
+                        "tts_voice_network_required=${engine.voice?.isNetworkConnectionRequired ?: true}",
+                    )
                 }
                 return result
             }
@@ -97,7 +102,12 @@ class TtsManager(context: Context) {
         if (cleaned.isEmpty()) return
 
         val engine = tts
-        val utterance = PendingUtterance(cleaned, SystemClock.elapsedRealtime())
+        val requestedAtMs = SystemClock.elapsedRealtime()
+        val utterance = PendingUtterance(cleaned, requestedAtMs)
+        if (BuildConfig.DEBUG) {
+            val queueMode = if (flushQueue) "QUEUE_FLUSH" else "QUEUE_ADD"
+            Log.d(TAG, "speak_call_elapsed_ms=$requestedAtMs queue=$queueMode ready=$isReady")
+        }
         if (engine == null || !isReady) {
             pendingUtterance = utterance
             return
@@ -120,21 +130,42 @@ class TtsManager(context: Context) {
 
     private fun createUtteranceProgressListener() = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String?) {
+            val startedAtMs = SystemClock.elapsedRealtime()
             val requestedAtMs = utteranceId?.let(requestedAtByUtterance::get) ?: return
+            startedAtByUtterance[utteranceId] = startedAtMs
             if (BuildConfig.DEBUG) {
                 Log.d(
                     TAG,
-                    "text_to_speech_start_ms=${SystemClock.elapsedRealtime() - requestedAtMs}",
+                    "speech_start_elapsed_ms=$startedAtMs request_to_start_ms=${startedAtMs - requestedAtMs}",
                 )
             }
         }
 
         override fun onDone(utteranceId: String?) {
-            utteranceId?.let(requestedAtByUtterance::remove)
+            logUtteranceEnd(utteranceId, "speech_end")
         }
 
         override fun onError(utteranceId: String?) {
-            utteranceId?.let(requestedAtByUtterance::remove)
+            logUtteranceEnd(utteranceId, "speech_error")
+        }
+
+        override fun onStop(utteranceId: String?, interrupted: Boolean) {
+            logUtteranceEnd(utteranceId, "speech_stopped interrupted=$interrupted")
+        }
+    }
+
+    private fun logUtteranceEnd(utteranceId: String?, event: String) {
+        val id = utteranceId ?: return
+        val endedAtMs = SystemClock.elapsedRealtime()
+        val requestedAtMs = requestedAtByUtterance.remove(id) ?: return
+        val startedAtMs = startedAtByUtterance.remove(id)
+        if (BuildConfig.DEBUG) {
+            val speechDurationMs = startedAtMs?.let { endedAtMs - it }
+            Log.d(
+                TAG,
+                "$event elapsed_ms=$endedAtMs request_to_end_ms=${endedAtMs - requestedAtMs} " +
+                    "speech_duration_ms=${speechDurationMs ?: -1L}",
+            )
         }
     }
 
@@ -154,6 +185,7 @@ class TtsManager(context: Context) {
             tts = null
             isReady = false
             requestedAtByUtterance.clear()
+            startedAtByUtterance.clear()
         }
     }
 

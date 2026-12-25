@@ -6,11 +6,13 @@ import android.content.Intent
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.example.sahayogi_sathi.BuildConfig
 import com.example.sahayogi_sathi.model.UiScreenSnapshot
 import com.example.sahayogi_sathi.overlay.OverlayManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,14 +28,14 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class SathiAccessibilityService : AccessibilityService() {
 
-    private var lastCaptureTimeMillis: Long = 0L
+    private var lastCaptureElapsedMs: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         _isServiceConnected.value = true
         Log.i(TAG, "SathiAccessibilityService connected")
-        captureAndPublish(fallbackPkg = "")
+        captureAndPublish(fallbackPkg = "", source = "service_connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -48,14 +50,28 @@ class SathiAccessibilityService : AccessibilityService() {
 
         if (!isTrackedEvent) return
 
-        val now = System.currentTimeMillis()
-        if (!isWindowChange && (now - lastCaptureTimeMillis) < CONTENT_THROTTLE_MS) {
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val sinceLastCaptureMs = nowElapsedMs - lastCaptureElapsedMs
+        if (!isWindowChange && sinceLastCaptureMs < CONTENT_THROTTLE_MS) {
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    TAG,
+                    "screen_event_throttled_elapsed_ms=$nowElapsedMs since_last_capture_ms=$sinceLastCaptureMs",
+                )
+            }
             return
         }
 
         val fallbackPkg = event.packageName?.toString().orEmpty()
+        val eventName = when (eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "window_state_changed"
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> "view_scrolled"
+            else -> "window_content_changed"
+        }
         captureAndPublish(
             fallbackPkg = fallbackPkg,
+            source = eventName,
+            eventElapsedMs = nowElapsedMs,
             isScrollEvent = eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
             scrollDeltaX = event.scrollDeltaX,
             scrollDeltaY = event.scrollDeltaY,
@@ -83,6 +99,7 @@ class SathiAccessibilityService : AccessibilityService() {
         captureAndPublish(
             fallbackPkg = "",
             ignoreSelfPackage = ignoreSelfPackage,
+            source = "manual_capture",
         )
 
     fun findSystemBackButtonBounds(): RectF? {
@@ -120,6 +137,8 @@ class SathiAccessibilityService : AccessibilityService() {
     private fun captureAndPublish(
         fallbackPkg: String,
         ignoreSelfPackage: Boolean = true,
+        source: String = "manual_capture",
+        eventElapsedMs: Long = SystemClock.elapsedRealtime(),
         isScrollEvent: Boolean = false,
         scrollDeltaX: Int = 0,
         scrollDeltaY: Int = 0,
@@ -152,7 +171,14 @@ class SathiAccessibilityService : AccessibilityService() {
             recycleRootIfNeeded(root)
         } ?: return null
 
-        lastCaptureTimeMillis = snapshot.timestampMillis
+        lastCaptureElapsedMs = SystemClock.elapsedRealtime()
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                TAG,
+                "screen_change_elapsed_ms=$eventElapsedMs snapshot_capture_elapsed_ms=$lastCaptureElapsedMs " +
+                    "snapshot_epoch_ms=${snapshot.timestampMillis} package=${snapshot.packageName} source=$source",
+            )
+        }
         _latestSnapshot.value = snapshot
         return snapshot
     }

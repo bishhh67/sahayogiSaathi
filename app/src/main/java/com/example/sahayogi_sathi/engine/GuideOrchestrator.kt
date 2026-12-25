@@ -3,12 +3,14 @@ package com.example.sahayogi_sathi.engine
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.util.Log
 import com.example.sahayogi_sathi.accessibility.AccessibilityActionExecutor
 import com.example.sahayogi_sathi.accessibility.AutofillResult
 import com.example.sahayogi_sathi.accessibility.SathiAccessibilityService
 import com.example.sahayogi_sathi.accessibility.NavigationMode
 import com.example.sahayogi_sathi.accessibility.NavigationModeDetector
+import com.example.sahayogi_sathi.BuildConfig
 import com.example.sahayogi_sathi.llm.LlmRecoveryClient
 import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.RecoveryAction
@@ -188,6 +190,14 @@ object GuideOrchestrator {
     }
 
     private fun onSnapshot(snapshot: UiScreenSnapshot) {
+        val receivedAtMs = SystemClock.elapsedRealtime()
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                TAG,
+                "screen_snapshot_received_elapsed_ms=$receivedAtMs snapshot_epoch_ms=${snapshot.timestampMillis} " +
+                    "package=${snapshot.packageName}",
+            )
+        }
         val ctx = appContext ?: return
         val flow = activeFlow ?: return
         val selfPkg = ctx.packageName
@@ -218,6 +228,7 @@ object GuideOrchestrator {
         }
 
         // 2. Evaluate happy-path Rule Engine
+        val ruleStartedAtMs = SystemClock.elapsedRealtime()
         val decision = RuleEngine.evaluate(
             snapshot = snapshot,
             flow = flow,
@@ -225,6 +236,19 @@ object GuideOrchestrator {
             launcherPackages = launcherPackages,
             state = engineState,
         )
+        if (BuildConfig.DEBUG) {
+            val decisionName = when (decision) {
+                is RuleDecision.ShowGuide -> "show_guide:${decision.step.id}"
+                is RuleDecision.Waiting -> "waiting"
+                is RuleDecision.Completed -> "completed"
+            }
+            val decidedAtMs = SystemClock.elapsedRealtime()
+            Log.d(
+                TAG,
+                "rule_decision_elapsed_ms=$decidedAtMs eval_ms=${decidedAtMs - ruleStartedAtMs} " +
+                    "decision=$decisionName package=${snapshot.packageName}",
+            )
+        }
 
         when (decision) {
             is RuleDecision.ShowGuide -> {
@@ -307,7 +331,7 @@ object GuideOrchestrator {
 
     private fun triggerRecovery(context: Context, deviation: DeviationEvent) {
         recoveryJob?.cancel()
-        Log.i(TAG, "Deviation detected (${deviation.type}): ${deviation.reason}")
+        Log.i(TAG, "Deviation detected (${deviation.type})")
 
         val lastInstruction = _state.value.currentInstruction
         _state.value = _state.value.copy(

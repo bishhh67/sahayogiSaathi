@@ -8,7 +8,7 @@ The guidance flow reads the visible UI hierarchy, speaks calm step-by-step instr
 
 When a spoken name is matched against saved contacts, the app requests Contacts permission on demand and reads phone contacts locally. Records sharing a normalized phone number or a case/space-normalized name are merged, retaining their distinct numbers. A single likely match requires confirmation; ambiguous matches show up to three close choices that can be selected by name or ordinal. Users can type a name or use Android's system contact picker as a manual fallback. Contact records and candidate lists stay on the device; only the confirmed display name is used by the existing guided-call flow. If permission is declined, spoken-name and manual-entry behavior remain available.
 
-Debug builds log voice-path timings under `SathiSpeech`, `SathiContacts`, `SahayogiMain`, `SathiTts`, and `SathiLlmRecovery`: mic tap to listening, end of speech to result, contact load/refresh, matching, text-to-speech start, and LLM recovery duration. Timing logs exclude spoken names and contact records.
+Debug builds log guidance timing under `SathiAccessibility`, `SathiOrchestrator`, `SathiTts`, and `SathiLlmRecovery`: accessibility screen event/capture, snapshot receipt, rule evaluation/decision, `speak()` request, speech start/end/stop, TTS initialization and whether the selected voice requires a network connection, and LLM call start/end/duration. Existing voice/contact timings remain under `SathiSpeech`, `SathiContacts`, and `SahayogiMain`. These diagnostics omit utterance text, contact names, UI text, and contact records. Device timing is required to verify the under-one-second speech-start target.
 
 ## Primary demo scenario (guided mode)
 

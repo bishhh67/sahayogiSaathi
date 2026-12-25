@@ -68,6 +68,9 @@ class LlmRecoveryClient(
         lastInstruction: String,
     ): RecoveryResult {
         val startedAtMs = SystemClock.elapsedRealtime()
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "llm_call_start_elapsed_ms=$startedAtMs provider=${config.provider} configured=${config.isConfigured}")
+        }
         return withContext(Dispatchers.IO) {
             try {
                 if (!config.isConfigured) {
@@ -86,14 +89,14 @@ class LlmRecoveryClient(
                         LlmProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(prompt)
                     }
                     val parsed = RecoveryActionParser.parse(rawResponseText)
-                    Log.i(TAG, "LLM recovery succeeded via ${config.provider}: status=${parsed.status}, speak='${parsed.speak}'")
+                    Log.i(TAG, "LLM recovery succeeded via ${config.provider}: status=${parsed.status}")
                     RecoveryResult(
                         action = parsed,
                         source = "LLM (${config.provider.name})",
                         usedFallback = false,
                     )
                 } catch (e: Exception) {
-                    Log.w(TAG, "LLM recovery failed (${e.message}); using local fallback", e)
+                    Log.w(TAG, "LLM recovery failed (${e.javaClass.simpleName}); using local fallback")
                     RecoveryResult(
                         action = buildLocalFallback(deviation),
                         source = "Local fallback (${e.javaClass.simpleName})",
@@ -102,9 +105,11 @@ class LlmRecoveryClient(
                 }
             } finally {
                 if (BuildConfig.DEBUG) {
+                    val endedAtMs = SystemClock.elapsedRealtime()
                     Log.d(
                         TAG,
-                        "llm_recovery_ms=${SystemClock.elapsedRealtime() - startedAtMs} provider=${config.provider}",
+                        "llm_call_end_elapsed_ms=$endedAtMs " +
+                            "duration_ms=${endedAtMs - startedAtMs} provider=${config.provider}",
                     )
                 }
             }
@@ -202,7 +207,7 @@ class LlmRecoveryClient(
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val bodyText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code from LLM endpoint: ${bodyText.take(240)}")
+                throw IllegalStateException("HTTP $code from LLM endpoint")
             }
             return bodyText
         } finally {
