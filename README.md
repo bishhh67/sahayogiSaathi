@@ -1,14 +1,8 @@
 # Sahayogi Sathi
 
-**Sahayogi Sathi** is a **learn-by-doing** Android assistant that teaches elderly users how to use their smartphone by:
+**Sahayogi Sathi** is a **learn-by-doing** Android assistant that guides users through smartphone tasks with spoken instructions, accessibility-based screen reading, and visual overlays. The Home screen provides voice goal input, an editable contact field, quick-pick contacts, and a setup status card; Settings provides a permission checklist.
 
-1. Reading the live UI hierarchy on screen (app icons, buttons, text fields, labels, scrollable containers, bounding boxes).
-2. Speaking clear, calm, step-by-step instructions aloud in **English** (for v1).
-3. Drawing **non-blocking, blinking highlights and gesture animations** (swipe-up arrow, scroll indicator, pulsing ring) directly over other apps.
-4. Driving the happy path with a **deterministic local Rule Engine** (fast, no API cost, predictable).
-5. **Smart search autofill (priority):** when a target such as a contact is not visible, highlighting the search bar and typing the query for the user, then resuming guided teaching.
-6. Calling an **LLM only when the user deviates**, which returns structured recovery guidance back to the Rule Engine path.
-7. **"Do It For Me" mode (final milestone, low priority):** the app completes the whole task itself when the user asks.
+The guidance flow reads the visible UI hierarchy, speaks calm step-by-step instructions in English, highlights relevant controls, and follows a deterministic local rule engine. An LLM is used only for deviation recovery. If no API key is configured or a request fails, the app uses local fallback guidance.
 
 ## Primary demo scenario (guided mode)
 
@@ -31,17 +25,28 @@ If at step 3 the user opens **Facebook** (`com.facebook.katana`), the Rule Engin
 
 *"Call my grandson Kevin on WhatsApp and do it yourself."* The app narrates briefly while it scrolls, taps and types on its own. It announces each action, confirms before sensitive ones, and always shows a Stop button.
 
-## Status
+## Current status
 
-Milestones 1–5 are built: overlay and permissions, screen reading and speech, rule engine and autofill, LLM recovery, voice goal input. Current work is cleanup and UI polish.
+The app includes the Home and Settings screens, accessibility guidance, speech input/output, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 13 local unit tests pass. Home and Settings were inspected on-device during development, but the latest small layout edits have only been build-tested. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
 
 ## Stack
 
-Kotlin, Jetpack Compose (Material 3), AccessibilityService, Android TextToSpeech and SpeechRecognizer, OkHttp, Gemini or an OpenAI-compatible API.
+Kotlin, Jetpack Compose (Material 3), Android AccessibilityService, TextToSpeech and SpeechRecognizer, `HttpURLConnection`, and the Gemini or OpenAI-compatible REST API.
 
-## Target device
+## Build configuration and device check
 
-Poco M2, Android 11, MIUI 12.5.7, 1080 x 2340. `minSdk 26`, `targetSdk 30`.
+| Setting | Version |
+| :--- | :--- |
+| Gradle | 9.6.0 |
+| Android Gradle Plugin | 9.5.3 |
+| Kotlin | 2.2.10 |
+| Compose BOM | 2026.02.01 |
+| Compile SDK | 37 |
+| Minimum SDK | 30 |
+| Target SDK | 36 |
+| Java compatibility | 11 |
+
+UI checks used a vivo V2352 running Android 16 (720 x 1608). The previously documented Poco M2 / Android 11 target was not tested in this session.
 
 ## Data contracts
 
@@ -76,23 +81,24 @@ The LLM must reply with strict JSON:
 
 ## Setup
 
-1. Add `LLM_API_KEY=your_key` to `local.properties`. Never commit it.
+1. Optionally add `LLM_API_KEY=your_key` to `local.properties` for remote deviation recovery. Never commit it. `LLM_PROVIDER`, `LLM_MODEL`, and `LLM_BASE_URL` can override the defaults; the default provider is Gemini and the default model is `gemini-2.5-flash`.
 2. Connect the phone with USB debugging on.
 3. Run `./gradlew installDebug`.
 4. In the app, grant: Accessibility, Display over other apps, Microphone, MIUI pop-up windows while in background, Autostart, and Battery "No restrictions".
 
-## Project layout (target after cleanup)
+## Project layout
 
 ```
-com/sahayogisathi/
+app/src/main/java/com/example/sahayogi_sathi/
 ├── MainActivity.kt
-├── ui/             Home, Settings, Theme
-├── accessibility/  Service, UiTreeSerializer, ActionExecutor
-├── engine/         Orchestrator, RuleEngine, IntentParser, DeviationDetector
-├── llm/            LlmRecoveryClient
-├── overlay/        OverlayManager, GuidanceOverlayView
-├── speech/         TtsManager, SttManager
-└── model/          Data classes
+├── accessibility/  Accessibility service, UI tree serializer, action executor
+├── engine/         Guide orchestrator, rule engine, deviation detector
+├── llm/            Recovery prompt and API client
+├── model/          Task flow, UI snapshots, recovery actions
+├── overlay/        Overlay manager and guidance view
+├── speech/         Text-to-speech and speech recognition
+├── ui/             Home, Settings, and theme
+└── utils/          MIUI permission helpers
 ```
 
 ## Code rules
@@ -112,5 +118,4 @@ com/sahayogisathi/
 
 ## Roadmap
 
-- Auto-complete "do it for me" mode, with confirmation and a Stop button.
-- Nepali voice and text.
+- Future ideas, not part of the current build: automatic task completion and Nepali voice/text.
