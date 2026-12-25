@@ -9,6 +9,12 @@ data class PhoneContact(
     val phoneNumber: String,
 )
 
+data class PreparedPhoneContact internal constructor(
+    val contact: PhoneContact,
+    internal val normalizedName: String,
+    internal val tokens: List<String>,
+)
+
 sealed interface ContactMatchResult {
     data object NoMatch : ContactMatchResult
 
@@ -50,15 +56,21 @@ object ContactMatcher {
     fun match(
         spokenNames: List<String>,
         contacts: List<PhoneContact>,
+    ): ContactMatchResult = matchPrepared(spokenNames, prepareContacts(contacts))
+
+    fun prepareContacts(contacts: List<PhoneContact>): List<PreparedPhoneContact> =
+        contacts.mapNotNull(::prepareContact)
+
+    fun matchPrepared(
+        spokenNames: List<String>,
+        contacts: List<PreparedPhoneContact>,
     ): ContactMatchResult {
         val queries = spokenNames.map(::normalizeName).filter(String::isNotBlank).distinct()
         if (queries.isEmpty()) return ContactMatchResult.NoMatch
 
-        val ranked = contacts.mapNotNull { contact ->
-            val name = normalizeName(contact.displayName)
-            if (name.isBlank()) return@mapNotNull null
-            val score = queries.maxOf { scoreName(it, name) }
-            if (score < MIN_MATCH_SCORE) null else RankedContact(contact, score)
+        val ranked = contacts.mapNotNull { prepared ->
+            val score = queries.maxOf { scoreName(it, prepared) }
+            if (score < MIN_MATCH_SCORE) null else RankedContact(prepared.contact, score)
         }
         if (ranked.isEmpty()) return ContactMatchResult.NoMatch
 
@@ -92,7 +104,8 @@ object ContactMatcher {
             }
 
             choices.mapNotNull { choice ->
-                val score = scoreName(normalized, normalizeName(choice.displayName))
+                val prepared = prepareContact(choice) ?: return@mapNotNull null
+                val score = scoreName(normalized, prepared)
                 if (score >= MIN_MATCH_SCORE) choice to score else null
             }
         }
@@ -104,11 +117,13 @@ object ContactMatcher {
             .singleOrNull()
     }
 
-    private fun scoreName(query: String, contactName: String): Int {
-        if (query.replace(" ", "") == contactName.replace(" ", "")) return EXACT_NAME_SCORE
+    private fun scoreName(query: String, contact: PreparedPhoneContact): Int {
+        if (query.replace(" ", "") == contact.normalizedName.replace(" ", "")) {
+            return EXACT_NAME_SCORE
+        }
 
         val queryTokens = query.split(' ').filter(String::isNotBlank)
-        val contactTokens = contactName.split(' ').filter(String::isNotBlank)
+        val contactTokens = contact.tokens
         if (queryTokens.isEmpty() || contactTokens.isEmpty()) return 0
 
         val tokenScores = queryTokens.map { queryToken ->
@@ -153,6 +168,16 @@ object ContactMatcher {
             .replace(NON_NAME_CHARACTERS, " ")
             .trim()
             .replace(MULTIPLE_SPACES, " ")
+
+    private fun prepareContact(contact: PhoneContact): PreparedPhoneContact? {
+        val normalizedName = normalizeName(contact.displayName)
+        if (normalizedName.isBlank()) return null
+        return PreparedPhoneContact(
+            contact = contact,
+            normalizedName = normalizedName,
+            tokens = normalizedName.split(' ').filter(String::isNotBlank),
+        )
+    }
 
     private fun soundex(value: String): String {
         val letters = value.filter { it in 'a'..'z' }

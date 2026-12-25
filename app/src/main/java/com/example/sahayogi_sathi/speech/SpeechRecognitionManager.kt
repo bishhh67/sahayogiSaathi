@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
+import com.example.sahayogi_sathi.BuildConfig
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,11 +41,16 @@ class SpeechRecognitionManager(context: Context) {
 
     private val appContext = context.applicationContext
     private var recognizer: SpeechRecognizer? = null
+    private var micTapAtMs = 0L
+    private var speechEndedAtMs = 0L
 
     private val _state = MutableStateFlow(SpeechRecognitionUiState())
     val state: StateFlow<SpeechRecognitionUiState> = _state.asStateFlow()
 
-    fun startListening(prompt: String) {
+    fun startListening(
+        prompt: String,
+        micTapAtMs: Long = SystemClock.elapsedRealtime(),
+    ) {
         if (ContextCompat.checkSelfPermission(
                 appContext,
                 Manifest.permission.RECORD_AUDIO,
@@ -62,6 +70,8 @@ class SpeechRecognitionManager(context: Context) {
                 it.setRecognitionListener(createRecognitionListener())
                 recognizer = it
             }
+            this.micTapAtMs = micTapAtMs
+            speechEndedAtMs = 0L
             _state.value = SpeechRecognitionUiState(isListening = true)
             service.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -97,6 +107,8 @@ class SpeechRecognitionManager(context: Context) {
 
     private fun createRecognitionListener() = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            val elapsedMs = SystemClock.elapsedRealtime() - micTapAtMs
+            if (BuildConfig.DEBUG) Log.d(TAG, "mic_tap_to_listening_ms=$elapsedMs")
             _state.value = _state.value.copy(isListening = true)
         }
 
@@ -106,7 +118,9 @@ class SpeechRecognitionManager(context: Context) {
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
 
-        override fun onEndOfSpeech() = Unit
+        override fun onEndOfSpeech() {
+            speechEndedAtMs = SystemClock.elapsedRealtime()
+        }
 
         override fun onError(error: Int) {
             val mappedError = when (error) {
@@ -128,6 +142,13 @@ class SpeechRecognitionManager(context: Context) {
         }
 
         override fun onResults(results: Bundle?) {
+            val endedAtMs = speechEndedAtMs
+            if (endedAtMs != 0L && BuildConfig.DEBUG) {
+                Log.d(
+                    TAG,
+                    "speech_end_to_result_ms=${SystemClock.elapsedRealtime() - endedAtMs}",
+                )
+            }
             val alternatives = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.map(String::trim)
@@ -149,6 +170,10 @@ class SpeechRecognitionManager(context: Context) {
         override fun onPartialResults(partialResults: Bundle?) = Unit
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    private companion object {
+        const val TAG = "SathiSpeech"
     }
 }
 

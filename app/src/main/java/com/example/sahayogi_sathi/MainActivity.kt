@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -46,7 +47,9 @@ import com.example.sahayogi_sathi.ui.SettingsScreen
 import com.example.sahayogi_sathi.ui.theme.Sahayogi_sathiTheme
 import com.example.sahayogi_sathi.utils.MiuiPermissionHelper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "SahayogiMain"
 private const val CONTACT_PREFERENCES = "contact_matching"
@@ -80,6 +83,8 @@ fun SahayogiSetupScreen() {
 
     var showingSettings by rememberSaveable { mutableStateOf(false) }
     var contactName by rememberSaveable { mutableStateOf("Kevin") }
+    var voiceTapAtMs by remember { mutableStateOf(0L) }
+    var pendingVoicePermissionRequest by remember { mutableStateOf(false) }
     var voicePermissionError by remember { mutableStateOf<String?>(null) }
     var contactMatchMessage by remember { mutableStateOf<String?>(null) }
     var contactResolution by remember { mutableStateOf<ContactResolutionState>(ContactResolutionState.Idle) }
@@ -168,12 +173,26 @@ fun SahayogiSetupScreen() {
         contactMatchMessage = null
         contactResolution = ContactResolutionState.Loading
         try {
-            when (
-                val result = ContactMatcher.match(
+            val contacts = DeviceContactsRepository.loadPreparedContacts(context)
+            val matchStartedAtMs = SystemClock.elapsedRealtime()
+            val result = withContext(Dispatchers.Default) {
+                ContactMatcher.matchPrepared(
                     spokenNames = spokenNames,
-                    contacts = DeviceContactsRepository.loadContacts(context),
+                    contacts = contacts,
                 )
-            ) {
+            }
+            if (BuildConfig.DEBUG) {
+                val candidateCount = when (result) {
+                    ContactMatchResult.NoMatch -> 0
+                    is ContactMatchResult.Unique -> 1
+                    is ContactMatchResult.Multiple -> result.totalCount
+                }
+                Log.d(
+                    TAG,
+                    "contact_matching_ms=${SystemClock.elapsedRealtime() - matchStartedAtMs} candidates=$candidateCount",
+                )
+            }
+            when (result) {
                 ContactMatchResult.NoMatch -> showNoContactMatch(spokenNames.firstOrNull().orEmpty())
                 is ContactMatchResult.Unique -> {
                     contactResolution = ContactResolutionState.Confirming(result.contact)
@@ -209,6 +228,7 @@ fun SahayogiSetupScreen() {
         pendingSpokenNames = spokenNames
         contactName = ""
         contactMatchMessage = null
+        contactResolution = ContactResolutionState.Loading
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_CONTACTS,
@@ -264,7 +284,9 @@ fun SahayogiSetupScreen() {
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         microphoneGranted = granted
-        if (granted) {
+        val shouldStartVoice = pendingVoicePermissionRequest
+        pendingVoicePermissionRequest = false
+        if (granted && shouldStartVoice) {
             voicePermissionError = null
             speechRecognitionManager.startListening(
                 if (contactResolution is ContactResolutionState.Choosing) {
@@ -272,8 +294,9 @@ fun SahayogiSetupScreen() {
                 } else {
                     voicePrompt
                 },
+                micTapAtMs = voiceTapAtMs,
             )
-        } else {
+        } else if (!granted && shouldStartVoice) {
             voicePermissionError = microphonePermissionDeniedText
         }
     }
@@ -319,7 +342,10 @@ fun SahayogiSetupScreen() {
             onBack = { showingSettings = false },
             onOpenAccessibility = { MiuiPermissionHelper.openAccessibilitySettings(context) },
             onOpenOverlay = { MiuiPermissionHelper.openOverlaySettings(context) },
-            onRequestMicrophone = { microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+            onRequestMicrophone = {
+                pendingVoicePermissionRequest = false
+                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
             onOpenAppSettings = { MiuiPermissionHelper.openAppDetailsSettings(context) },
             onOpenMiuiPopup = { MiuiPermissionHelper.openMiuiPopupSettings(context) },
             onOpenMiuiAutostart = { MiuiPermissionHelper.openMiuiAutostartSettings(context) },
@@ -342,17 +368,22 @@ fun SahayogiSetupScreen() {
             onVoiceInput = {
                 if (speechRecognitionState.isListening) {
                     speechRecognitionManager.stopListening()
-                } else if (microphoneGranted) {
-                    voicePermissionError = null
-                    speechRecognitionManager.startListening(
-                        if (contactResolution is ContactResolutionState.Choosing) {
-                            contactChoicePrompt
-                        } else {
-                            voicePrompt
-                        },
-                    )
                 } else {
-                    microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    voiceTapAtMs = SystemClock.elapsedRealtime()
+                    if (microphoneGranted) {
+                        voicePermissionError = null
+                        speechRecognitionManager.startListening(
+                            if (contactResolution is ContactResolutionState.Choosing) {
+                                contactChoicePrompt
+                            } else {
+                                voicePrompt
+                            },
+                            micTapAtMs = voiceTapAtMs,
+                        )
+                    } else {
+                        pendingVoicePermissionRequest = true
+                        microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                 }
             },
             onSelectContactPreset = {

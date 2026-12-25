@@ -1,6 +1,7 @@
 package com.example.sahayogi_sathi.llm
 
 import android.util.Log
+import android.os.SystemClock
 import com.example.sahayogi_sathi.BuildConfig
 import com.example.sahayogi_sathi.engine.DeviationEvent
 import com.example.sahayogi_sathi.engine.DeviationType
@@ -65,36 +66,48 @@ class LlmRecoveryClient(
         goal: String,
         deviation: DeviationEvent,
         lastInstruction: String,
-    ): RecoveryResult = withContext(Dispatchers.IO) {
-        if (!config.isConfigured) {
-            Log.i(TAG, "LLM_API_KEY not configured; returning local fallback recovery action")
-            return@withContext RecoveryResult(
-                action = buildLocalFallback(deviation),
-                source = "Local fallback (no API key)",
-                usedFallback = true,
-            )
-        }
+    ): RecoveryResult {
+        val startedAtMs = SystemClock.elapsedRealtime()
+        return withContext(Dispatchers.IO) {
+            try {
+                if (!config.isConfigured) {
+                    Log.i(TAG, "LLM_API_KEY not configured; returning local fallback recovery action")
+                    return@withContext RecoveryResult(
+                        action = buildLocalFallback(deviation),
+                        source = "Local fallback (no API key)",
+                        usedFallback = true,
+                    )
+                }
 
-        val prompt = RecoveryPromptBuilder.build(goal, deviation, lastInstruction)
-        return@withContext try {
-            val rawResponseText = when (config.provider) {
-                LlmProvider.GEMINI -> callGemini(prompt)
-                LlmProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(prompt)
+                val prompt = RecoveryPromptBuilder.build(goal, deviation, lastInstruction)
+                try {
+                    val rawResponseText = when (config.provider) {
+                        LlmProvider.GEMINI -> callGemini(prompt)
+                        LlmProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(prompt)
+                    }
+                    val parsed = RecoveryActionParser.parse(rawResponseText)
+                    Log.i(TAG, "LLM recovery succeeded via ${config.provider}: status=${parsed.status}, speak='${parsed.speak}'")
+                    RecoveryResult(
+                        action = parsed,
+                        source = "LLM (${config.provider.name})",
+                        usedFallback = false,
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "LLM recovery failed (${e.message}); using local fallback", e)
+                    RecoveryResult(
+                        action = buildLocalFallback(deviation),
+                        source = "Local fallback (${e.javaClass.simpleName})",
+                        usedFallback = true,
+                    )
+                }
+            } finally {
+                if (BuildConfig.DEBUG) {
+                    Log.d(
+                        TAG,
+                        "llm_recovery_ms=${SystemClock.elapsedRealtime() - startedAtMs} provider=${config.provider}",
+                    )
+                }
             }
-            val parsed = RecoveryActionParser.parse(rawResponseText)
-            Log.i(TAG, "LLM recovery succeeded via ${config.provider}: status=${parsed.status}, speak='${parsed.speak}'")
-            RecoveryResult(
-                action = parsed,
-                source = "LLM (${config.provider.name})",
-                usedFallback = false,
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "LLM recovery failed (${e.message}); using local fallback", e)
-            RecoveryResult(
-                action = buildLocalFallback(deviation),
-                source = "Local fallback (${e.javaClass.simpleName})",
-                usedFallback = true,
-            )
         }
     }
 

@@ -1,10 +1,14 @@
 package com.example.sahayogi_sathi.speech
 
 import android.content.Context
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
+import android.os.SystemClock
 import android.util.Log
+import com.example.sahayogi_sathi.BuildConfig
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Wrapper around Android's built-in [TextToSpeech] configured for clear, calm
@@ -14,19 +18,24 @@ class TtsManager(context: Context) {
 
     private val appContext = context.applicationContext
     private var tts: TextToSpeech? = null
-    private var pendingUtterance: String? = null
+    private var pendingUtterance: PendingUtterance? = null
     private var isReady = false
+    private val requestedAtByUtterance = ConcurrentHashMap<String, Long>()
 
     init {
         initialize()
     }
 
     private fun initialize() {
+        val startedAtMs = SystemClock.elapsedRealtime()
         try {
             tts = TextToSpeech(appContext) { status ->
                 if (status != TextToSpeech.SUCCESS) {
                     Log.e(TAG, "TextToSpeech init failed with status=$status")
                     return@TextToSpeech
+                }
+                if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "tts_initialization_ms=${SystemClock.elapsedRealtime() - startedAtMs}")
                 }
                 configureEngine()
             }
@@ -48,12 +57,13 @@ class TtsManager(context: Context) {
 
         engine.setSpeechRate(DEFAULT_SPEECH_RATE)
         engine.setPitch(1.0f)
+        engine.setOnUtteranceProgressListener(createUtteranceProgressListener())
         isReady = true
         Log.i(TAG, "TtsManager ready (rate=$DEFAULT_SPEECH_RATE)")
 
         pendingUtterance?.let { queued ->
             pendingUtterance = null
-            speak(queued)
+            submit(queued, TextToSpeech.QUEUE_FLUSH)
         }
     }
 
@@ -63,6 +73,18 @@ class TtsManager(context: Context) {
         for (locale in candidates) {
             val result = engine.setLanguage(locale)
             if (result >= TextToSpeech.LANG_AVAILABLE) {
+                val offlineVoice = engine.voices
+                    .orEmpty()
+                    .filter { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
+                    .maxByOrNull { it.quality }
+                if (offlineVoice != null) {
+                    engine.voice = offlineVoice
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "preferred_offline_voice=${offlineVoice.name}")
+                    }
+                } else if (BuildConfig.DEBUG) {
+                    Log.d(TAG, "offline_english_voice_unavailable")
+                }
                 return result
             }
             bestResult = result
@@ -75,16 +97,44 @@ class TtsManager(context: Context) {
         if (cleaned.isEmpty()) return
 
         val engine = tts
+        val utterance = PendingUtterance(cleaned, SystemClock.elapsedRealtime())
         if (engine == null || !isReady) {
-            pendingUtterance = cleaned
+            pendingUtterance = utterance
             return
         }
 
         val queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        submit(utterance, queueMode)
+    }
+
+    private fun submit(utterance: PendingUtterance, queueMode: Int) {
+        val engine = tts ?: return
         val utteranceId = UUID.randomUUID().toString()
-        val result = engine.speak(cleaned, queueMode, null, utteranceId)
+        requestedAtByUtterance[utteranceId] = utterance.requestedAtMs
+        val result = engine.speak(utterance.text, queueMode, null, utteranceId)
         if (result == TextToSpeech.ERROR) {
-            Log.e(TAG, "TextToSpeech.speak failed for utterance: $cleaned")
+            requestedAtByUtterance.remove(utteranceId)
+            Log.e(TAG, "TextToSpeech.speak failed")
+        }
+    }
+
+    private fun createUtteranceProgressListener() = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) {
+            val requestedAtMs = utteranceId?.let(requestedAtByUtterance::get) ?: return
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    TAG,
+                    "text_to_speech_start_ms=${SystemClock.elapsedRealtime() - requestedAtMs}",
+                )
+            }
+        }
+
+        override fun onDone(utteranceId: String?) {
+            utteranceId?.let(requestedAtByUtterance::remove)
+        }
+
+        override fun onError(utteranceId: String?) {
+            utteranceId?.let(requestedAtByUtterance::remove)
         }
     }
 
@@ -103,8 +153,14 @@ class TtsManager(context: Context) {
         } finally {
             tts = null
             isReady = false
+            requestedAtByUtterance.clear()
         }
     }
+
+    private data class PendingUtterance(
+        val text: String,
+        val requestedAtMs: Long,
+    )
 
     companion object {
         private const val TAG = "SathiTts"
