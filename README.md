@@ -6,7 +6,7 @@ The guidance flow reads the visible UI hierarchy, speaks calm step-by-step instr
 
 ## On-device contact matching
 
-When a spoken name is matched against saved contacts, the app requests Contacts permission on demand and reads phone contacts locally. Records sharing a normalized phone number or a case/space-normalized name are merged, retaining their distinct numbers. A single likely match requires confirmation; ambiguous matches show up to three close choices that can be selected by name or ordinal. Users can type a name or use Android's system contact picker as a manual fallback. Contact records and candidate lists stay on the device; only the confirmed display name is used by the existing guided-call flow. If permission is declined, spoken-name and manual-entry behavior remain available.
+When a spoken name is matched against saved contacts, the app requests Contacts permission on demand and reads phone contacts locally. Records sharing a normalized phone number or a case/space-normalized name are merged, retaining their distinct numbers. A single likely match opens a confirmation prompt (*"Do you want to call X?"*) that waits for TTS to finish before listening for English or Nepali yes/negative voice replies (checking negatives first, blinking the Yes button and starting guided mode on yes, retrying once on silence or unclear speech before waiting for a tap, and keeping the Yes/No buttons active). Ambiguous matches show up to three close choices that can be selected by name or ordinal. The Home screen displays up to three recently confirmed contacts as quick picks (newest first, deduplicated, stored locally on the phone, and hidden until a contact is confirmed); tapping one opens the same confirmation flow. Users can also type a name or use Android's system contact picker as a manual fallback. Contact records, recent quick picks, and candidate lists stay on the device; only the confirmed display name is used by the existing guided-call flow. If permission is declined, spoken-name and manual-entry behavior remain available.
 
 Debug builds log guidance timing under `SathiAccessibility`, `SathiOrchestrator`, `SathiTts`, and `SathiLlmRecovery`: accessibility screen event/capture, snapshot receipt, rule evaluation/decision, `speak()` request, speech start/end/stop, TTS initialization and whether the selected voice requires a network connection, and LLM call start/end/duration. Existing voice/contact timings remain under `SathiSpeech`, `SathiContacts`, and `SahayogiMain`. These diagnostics omit utterance text, contact names, UI text, and contact records. Device timing is required to verify the under-one-second speech-start target.
 
@@ -37,7 +37,7 @@ The accessibility service checks interactive system windows for a wide notificat
 
 ## Current status
 
-The app includes the Home and Settings screens, accessibility guidance, speech input/output, on-device contact matching, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 37 local unit tests pass. Home and Settings were inspected on-device during development; the latest layout edits were visually checked in Compose previews at 360 x 804 dp. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
+The app includes the Home and Settings screens, accessibility guidance, speech input/output, on-device contact matching with voice confirmation and recent confirmed quick picks, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 50 local unit tests pass. Home and Settings were inspected on-device during an earlier session; the latest guidance-latency, notification-shade, autofill-retry, voice-confirmation, and recent-quick-pick changes were verified with local unit tests and debug builds and require on-device testing on a physical phone. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
 
 ## Stack
 
@@ -101,7 +101,8 @@ The LLM must reply with strict JSON:
 ```
 app/src/main/java/com/example/sahayogi_sathi/
 ├── MainActivity.kt
-├── accessibility/  Accessibility service, UI tree serializer, action executor
+├── accessibility/  Accessibility service, UI tree serializer, action executor, panel/nav detectors
+├── contacts/       Device contact matching, deduplication, and recent confirmed quick picks
 ├── engine/         Guide orchestrator, rule engine, deviation detector
 ├── llm/            Recovery prompt and API client
 ├── model/          Task flow, UI snapshots, recovery actions
@@ -122,7 +123,7 @@ app/src/main/java/com/example/sahayogi_sathi/
 ## UI rules
 
 - Settings icon at top right.
-- Home: status card, large mic button, text input, preset chips.
+- Home: status card, large mic button, text input, recent quick-pick chips (hidden when none confirmed yet).
 - Settings: permission checklist with icons and status.
 - Text 20sp or larger, touch targets 56dp or larger, high contrast.
 
