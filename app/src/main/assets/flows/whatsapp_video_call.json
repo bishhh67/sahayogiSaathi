@@ -1,0 +1,86 @@
+{
+  "id": "whatsapp_video_call",
+  "title": "Video Call on WhatsApp",
+  "targetPackage": "com.whatsapp",
+  "steps": [
+    {
+      "id": "home_open_drawer",
+      "expectedScreen": "HOME",
+      "overlayType": "SWIPE_UP",
+      "actionType": "WAIT_FOR_USER",
+      "instructionText": "Swipe up from the bottom of the screen to open your apps."
+    },
+    {
+      "id": "drawer_scroll_for_whatsapp",
+      "expectedScreen": "APP_DRAWER",
+      "overlayType": "SCROLL_DOWN",
+      "actionType": "WAIT_FOR_USER",
+      "instructionText": "Scroll down a little more to find WhatsApp."
+    },
+    {
+      "id": "drawer_tap_whatsapp",
+      "expectedScreen": "APP_DRAWER",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "targetMatcher": {
+        "textContains": ["WhatsApp"],
+        "descContains": ["WhatsApp"],
+        "clickablePreferred": true
+      },
+      "instructionText": "Tap the green WhatsApp icon that is blinking."
+    },
+    {
+      "id": "whatsapp_tap_contact",
+      "expectedScreen": "WHATSAPP_CHATS",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "targetMatcher": {
+        "textContains": ["{contact}"],
+        "descContains": ["{contact}"],
+        "clickablePreferred": true,
+        "excludeEditable": true
+      },
+      "instructionText": "Tap on {contact}'s name in the list."
+    },
+    {
+      "id": "whatsapp_autofill_search",
+      "expectedScreen": "WHATSAPP_CHATS",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "AUTOFILL_SEARCH",
+      "targetMatcher": {
+        "editablePreferred": true,
+        "textContains": ["Ask Meta AI or Search", "Search"],
+        "descContains": ["Search"],
+        "viewIdContains": ["search", "menuitem_search", "my_search_bar", "search_input", "search_src_text"]
+      },
+      "autofillQuery": "{contact}",
+      "instructionText": "{contact} isn't at the top, so I'll type {contact}'s name in the search bar for you."
+    },
+    {
+      "id": "whatsapp_tap_filtered_contact",
+      "expectedScreen": "WHATSAPP_SEARCH_RESULTS",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "targetMatcher": {
+        "textContains": ["{contact}"],
+        "descContains": ["{contact}"],
+        "clickablePreferred": true,
+        "excludeEditable": true
+      },
+      "instructionText": "Great! Now tap on {contact}'s name."
+    },
+    {
+      "id": "whatsapp_tap_video_call",
+      "expectedScreen": "WHATSAPP_CHAT",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "targetMatcher": {
+        "textContains": ["Video call"],
+        "descContains": ["Video call", "Video"],
+        "viewIdContains": ["video_call", "menuitem_video_call"],
+        "clickablePreferred": true
+      },
+      "instructionText": "Now tap the video call button at the top right to call {contact}."
+    }
+  ]
+}

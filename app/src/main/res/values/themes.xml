@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.SahayogiSathi" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/background</item>
-        <item name="android:statusBarColor">@color/primary_dark</item>
-        <item name="android:navigationBarColor">@color/background</item>
-    </style>
+
+    <style name="Theme.Sahayogi_sathi" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

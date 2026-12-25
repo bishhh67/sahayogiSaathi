@@ -1,0 +1,18 @@
+## Copy relevant keys into local.properties (do NOT commit your real keys).
+## Path to your local Android SDK:
+sdk.dir=/path/to/Android/Sdk
+
+## LLM deviation-recovery module configuration (Milestone 4).
+## Leave LLM_API_KEY blank to use the built-in local fallback guidance offline.
+LLM_API_KEY=your_api_key_here
+
+## Supported values: GEMINI (default) or OPENAI_COMPATIBLE
+LLM_PROVIDER=GEMINI
+
+## Model name (e.g., gemini-2.5-flash for GEMINI, gpt-4o-mini for OPENAI_COMPATIBLE)
+LLM_MODEL=gemini-3.5-flash-lite
+
+## Optional custom REST endpoint URL (leave blank for default provider endpoint)
+## Gemini default: https://generativelanguage.googleapis.com/v1beta/models/{LLM_MODEL}:generateContent
+## OpenAI default: https://api.openai.com/v1/chat/completions
+LLM_BASE_URL=

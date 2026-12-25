@@ -1,5 +1,106 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">सहयोगी साथी</string>
-    <string name="accessibility_service_description">सहयोगी साथीले स्क्रिनमा भएका बटन र अक्षरहरू पढेर तपाईंलाई नेपालीमा सिकाउँछ र सही बटनमा गोलो घेरा देखाउँछ। तपाईंको अनुमति बिना कुनै काम गर्दैन। (Sahayogi Sathi reads visible screen buttons to highlight and teach you step by step in Nepali. It never acts without your consent.)</string>
+    <string name="app_name">Sahayogi Sathi</string>
+    <string name="app_subtitle">Your gentle step-by-step phone guide</string>
+    <string name="accessibility_service_description">Sahayogi Sathi reads visible screen elements to draw helpful blinking guides and speak step-by-step instructions. It never blocks your taps.</string>
+
+    <!-- Permission Checklist -->
+    <string name="permissions_section_title">1. Setup Permissions</string>
+    <string name="permissions_section_subtitle">Turn on these settings once so guides stay visible over other apps on MIUI.</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_needed">Needed</string>
+    <string name="status_verify">Check MIUI</string>
+    <string name="action_open_settings">Open Settings</string>
+    <string name="action_manage">Review</string>
+
+    <string name="perm_accessibility_title">Accessibility Service</string>
+    <string name="perm_accessibility_desc">Needed to read the screen and draw non-blocking guides over apps.</string>
+    <string name="perm_overlay_title">Display Over Other Apps</string>
+    <string name="perm_overlay_desc">Fallback overlay permission for showing highlights outside the app.</string>
+    <string name="perm_miui_popup_title">MIUI Background Pop-up &amp; Autostart</string>
+    <string name="perm_miui_popup_desc">Allow \"Display pop-up windows while running in the background\" and Autostart in MIUI App Permissions.</string>
+    <string name="perm_battery_title">Battery Saver: No Restrictions</string>
+    <string name="perm_battery_desc">Prevents MIUI from closing Sahayogi Sathi while helping you.</string>
+    <string name="perm_miui_autostart_button">Open Autostart</string>
+    <string name="perm_miui_popup_button">Open Pop-up Settings</string>
+
+    <!-- Overlay Proof-of-Concept -->
+    <string name="overlay_section_title">2. Test Overlay Guide</string>
+    <string name="overlay_section_subtitle">Verify the blinking ring and swipe arrow appear clearly and let your taps pass right through.</string>
+    <string name="overlay_mode_accessibility">Using Accessibility Overlay (Recommended)</string>
+    <string name="overlay_mode_app">Using App Overlay (Enable Accessibility for best MIUI results)</string>
+    <string name="overlay_mode_unavailable">Turn on Accessibility Service or Display Over Other Apps to test overlays.</string>
+    <string name="btn_test_highlight">Test Blinking Highlight</string>
+    <string name="btn_test_swipe_up">Test Swipe-Up Arrow</string>
+    <string name="btn_test_scroll_down">Test Scroll-Down Arrow</string>
+    <string name="btn_stop_overlay">Stop Overlay</string>
+    <string name="pass_through_target_title">Tap Me Under the Ring</string>
+    <string name="pass_through_target_desc">Taps recorded: %1$d</string>
+    <string name="pass_through_hint">When the blinking ring is on this button, tapping it should still increase the count.</string>
+    <string name="btn_reset_count">Reset</string>
+    <string name="overlay_status_active">Overlay active: %1$s</string>
+    <string name="overlay_status_idle">No overlay showing</string>
+    <string name="overlay_error_permission">Please enable Accessibility Service or Display Over Other Apps first.</string>
+    <string name="overlay_type_highlight">Blinking Highlight</string>
+    <string name="overlay_type_swipe_up">Swipe-Up Arrow</string>
+    <string name="overlay_type_scroll_down">Scroll-Down Arrow</string>
+
+    <!-- Milestone 2: Accessibility Tree Reader -->
+    <string name="tree_section_title">3. Screen Tree Reader</string>
+    <string name="tree_section_subtitle">Reads visible apps, buttons, text, and screen bounds into lightweight JSON.</string>
+    <string name="tree_status_connected">Connected</string>
+    <string name="tree_status_offline">Service Off</string>
+    <string name="tree_debug_toggle_title">Log JSON to Logcat</string>
+    <string name="tree_debug_toggle_desc">Filter Logcat by tag \"SathiUiTree\" to inspect snapshots.</string>
+    <string name="tree_snapshot_summary">Package: %1$s • Nodes: %2$d • %3$dx%4$d</string>
+    <string name="tree_snapshot_empty">No screen snapshot captured yet. Turn on Accessibility Service and switch apps or tap Capture.</string>
+    <string name="btn_capture_snapshot">Capture Snapshot Now</string>
+    <string name="tree_preview_label">Latest Snapshot Preview</string>
+
+    <!-- Milestone 2: Voice Output (TTS) -->
+    <string name="tts_section_title">4. Voice Output (TTS)</string>
+    <string name="tts_section_subtitle">Speaks clear, slower English instructions aloud for elderly users.</string>
+    <string name="tts_status_ready">Ready</string>
+    <string name="tts_status_loading">Starting</string>
+    <string name="tts_status_error">Issue</string>
+    <string name="tts_rate_label">Speech speed: %1$.2fx</string>
+    <string name="tts_rate_slower">0.75x</string>
+    <string name="tts_rate_default">0.85x</string>
+    <string name="tts_rate_normal">1.00x</string>
+    <string name="btn_test_speak">Test Speak Instruction</string>
+    <string name="btn_stop_speaking">Stop Speaking</string>
+    <string name="tts_sample_instruction">Hello! I am Sahayogi Sathi. Tap the green WhatsApp icon that is blinking.</string>
+    <string name="tts_speaking_now">Speaking aloud now…</string>
+
+    <!-- Milestone 3: Rule Engine & Smart Search Autofill -->
+    <string name="guide_section_title">Guided WhatsApp Video Call</string>
+    <string name="guide_section_subtitle">Guides you step by step with blinking highlights, voice cues, and automatic search bar typing if your contact is not at the top.</string>
+    <string name="guide_contact_label">Contact Name</string>
+    <string name="guide_contact_default">Kevin</string>
+    <string name="guide_status_active">Active</string>
+    <string name="guide_status_done">Done</string>
+    <string name="guide_status_idle">Ready</string>
+    <string name="btn_start_guided">Start &amp; Go to Home</string>
+    <string name="btn_repeat_instruction">Repeat Instruction</string>
+    <string name="btn_stop_guidance">Stop Guidance</string>
+    <string name="guide_needs_accessibility">Turn on Accessibility Service above before starting guided mode.</string>
+    <string name="guide_step_label">Current step: %1$s</string>
+    <string name="guide_instruction_label">\"%1$s\"</string>
+    <string name="guide_recovery_source">Recovery source: %1$s</string>
+    <string name="guide_recovery_reason">Reason: %1$s</string>
+    <string name="guide_speak_goal">Speak a goal</string>
+    <string name="guide_stop_listening">Stop listening</string>
+    <string name="guide_listening">Listening… Say who you want to call.</string>
+    <string name="guide_voice_heard">Heard: %1$s</string>
+    <string name="guide_voice_permission_denied">Microphone permission is needed to hear your goal.</string>
+    <string name="guide_voice_quick_picks">Quick picks</string>
+    <string name="guide_voice_error">Voice input: %1$s</string>
+    <string name="guide_voice_unavailable">Speech recognition is not available on this device.</string>
+    <string name="guide_voice_no_match">I could not hear a name. Please try again or type it.</string>
+    <string name="guide_voice_try_again">Voice input did not start. Please try again.</string>
+    <string name="guide_voice_no_permission">Microphone permission is required.</string>
+    <string name="guide_voice_network_error">Speech recognition could not connect. Check the internet connection and try again.</string>
+    <string name="guide_voice_prompt">Say who you want to call.</string>
+    <string name="guide_preset_kevin">Kevin</string>
+    <string name="guide_preset_mom">Mom</string>
+    <string name="guide_preset_alex">Alex</string>
 </resources>
