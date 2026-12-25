@@ -78,16 +78,4 @@ data class UiScreenSnapshot(
     val screenHeight: Int,
     val nodes: List<UiNodeSnapshot>,
     val timestampMillis: Long = System.currentTimeMillis(),
-) {
-    fun toJson(prettyPrint: Boolean = false): String {
-        val root = JSONObject().apply {
-            put("packageName", packageName)
-            put("screenWidth", screenWidth)
-            put("screenHeight", screenHeight)
-            put("nodes", JSONArray().apply {
-                nodes.forEach { put(it.toJsonObject()) }
-            })
-        }
-        return if (prettyPrint) root.toString(2) else root.toString()
-    }
-}
+)

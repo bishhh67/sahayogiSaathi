@@ -2,21 +2,9 @@ package com.example.sahayogi_sathi.speech
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.UUID
-
-data class TtsUiState(
-    val isReady: Boolean = false,
-    val isSpeaking: Boolean = false,
-    val speechRate: Float = TtsManager.DEFAULT_SPEECH_RATE,
-    val lastSpokenText: String? = null,
-    val errorMessage: String? = null,
-)
 
 /**
  * Wrapper around Android's built-in [TextToSpeech] configured for clear, calm
@@ -27,9 +15,7 @@ class TtsManager(context: Context) {
     private val appContext = context.applicationContext
     private var tts: TextToSpeech? = null
     private var pendingUtterance: String? = null
-
-    private val _state = MutableStateFlow(TtsUiState())
-    val state: StateFlow<TtsUiState> = _state.asStateFlow()
+    private var isReady = false
 
     init {
         initialize()
@@ -40,20 +26,12 @@ class TtsManager(context: Context) {
             tts = TextToSpeech(appContext) { status ->
                 if (status != TextToSpeech.SUCCESS) {
                     Log.e(TAG, "TextToSpeech init failed with status=$status")
-                    _state.value = _state.value.copy(
-                        isReady = false,
-                        errorMessage = "TTS init failed (status $status)",
-                    )
                     return@TextToSpeech
                 }
                 configureEngine()
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to construct TextToSpeech: ${e.message}", e)
-            _state.value = _state.value.copy(
-                isReady = false,
-                errorMessage = e.message ?: "Unable to start speech engine",
-            )
         }
     }
 
@@ -65,42 +43,13 @@ class TtsManager(context: Context) {
             languageResult == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
             Log.w(TAG, "English TTS voice data missing or unsupported (code=$languageResult)")
-            _state.value = _state.value.copy(
-                isReady = false,
-                errorMessage = "English voice data is not installed on this device.",
-            )
             return
         }
 
-        engine.setSpeechRate(_state.value.speechRate)
+        engine.setSpeechRate(DEFAULT_SPEECH_RATE)
         engine.setPitch(1.0f)
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                _state.value = _state.value.copy(isSpeaking = true, errorMessage = null)
-            }
-
-            override fun onDone(utteranceId: String?) {
-                _state.value = _state.value.copy(isSpeaking = false)
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                _state.value = _state.value.copy(
-                    isSpeaking = false,
-                    errorMessage = "Could not play spoken message.",
-                )
-            }
-
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                _state.value = _state.value.copy(
-                    isSpeaking = false,
-                    errorMessage = "Speech error (code $errorCode).",
-                )
-            }
-        })
-
-        _state.value = _state.value.copy(isReady = true, errorMessage = null)
-        Log.i(TAG, "TtsManager ready (rate=${_state.value.speechRate})")
+        isReady = true
+        Log.i(TAG, "TtsManager ready (rate=$DEFAULT_SPEECH_RATE)")
 
         pendingUtterance?.let { queued ->
             pendingUtterance = null
@@ -126,36 +75,22 @@ class TtsManager(context: Context) {
         if (cleaned.isEmpty()) return
 
         val engine = tts
-        if (engine == null || !_state.value.isReady) {
+        if (engine == null || !isReady) {
             pendingUtterance = cleaned
-            _state.value = _state.value.copy(lastSpokenText = cleaned)
             return
         }
 
         val queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val utteranceId = UUID.randomUUID().toString()
-        _state.value = _state.value.copy(lastSpokenText = cleaned, errorMessage = null)
-
         val result = engine.speak(cleaned, queueMode, null, utteranceId)
         if (result == TextToSpeech.ERROR) {
             Log.e(TAG, "TextToSpeech.speak failed for utterance: $cleaned")
-            _state.value = _state.value.copy(
-                isSpeaking = false,
-                errorMessage = "Failed to speak instruction.",
-            )
         }
-    }
-
-    fun setSpeechRate(rate: Float) {
-        val clamped = rate.coerceIn(0.6f, 1.25f)
-        tts?.setSpeechRate(clamped)
-        _state.value = _state.value.copy(speechRate = clamped)
     }
 
     fun stop() {
         pendingUtterance = null
         tts?.stop()
-        _state.value = _state.value.copy(isSpeaking = false)
     }
 
     fun shutdown() {
@@ -167,7 +102,7 @@ class TtsManager(context: Context) {
             Log.w(TAG, "Error shutting down TTS: ${e.message}")
         } finally {
             tts = null
-            _state.value = _state.value.copy(isReady = false, isSpeaking = false)
+            isReady = false
         }
     }
 

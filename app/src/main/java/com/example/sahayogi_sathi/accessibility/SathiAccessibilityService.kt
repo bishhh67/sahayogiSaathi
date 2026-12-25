@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.asStateFlow
  * - Exposes the active instance so [OverlayManager] can attach `TYPE_ACCESSIBILITY_OVERLAY`.
  * - Reads and flattens the live UI tree via [UiTreeSerializer] on window state/content/scroll
  *   events, throttling noisy updates so the device stays responsive.
- * - Logs simplified JSON snapshots to Logcat under tag [TREE_LOG_TAG] when debug logging is on.
  */
 class SathiAccessibilityService : AccessibilityService() {
 
@@ -31,7 +30,7 @@ class SathiAccessibilityService : AccessibilityService() {
         instance = this
         _isServiceConnected.value = true
         Log.i(TAG, "SathiAccessibilityService connected")
-        captureAndPublish(eventType = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, fallbackPkg = "")
+        captureAndPublish(fallbackPkg = "")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -52,7 +51,7 @@ class SathiAccessibilityService : AccessibilityService() {
         }
 
         val fallbackPkg = event.packageName?.toString().orEmpty()
-        captureAndPublish(eventType = eventType, fallbackPkg = fallbackPkg)
+        captureAndPublish(fallbackPkg = fallbackPkg)
     }
 
     override fun onInterrupt() {
@@ -74,13 +73,11 @@ class SathiAccessibilityService : AccessibilityService() {
      */
     fun captureSnapshotNow(ignoreSelfPackage: Boolean = true): UiScreenSnapshot? =
         captureAndPublish(
-            eventType = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             fallbackPkg = "",
             ignoreSelfPackage = ignoreSelfPackage,
         )
 
     private fun captureAndPublish(
-        eventType: Int,
         fallbackPkg: String,
         ignoreSelfPackage: Boolean = true,
     ): UiScreenSnapshot? {
@@ -111,19 +108,6 @@ class SathiAccessibilityService : AccessibilityService() {
 
         lastCaptureTimeMillis = snapshot.timestampMillis
         _latestSnapshot.value = snapshot
-
-        val compactJson = snapshot.toJson(prettyPrint = false)
-        _latestSnapshotJson.value = snapshot.toJson(prettyPrint = true)
-
-        if (_debugLoggingEnabled.value) {
-            val eventLabel = eventTypeName(eventType)
-            logChunked(
-                tag = TREE_LOG_TAG,
-                header = "[$eventLabel] pkg=${snapshot.packageName} nodes=${snapshot.nodes.size}",
-                body = compactJson,
-            )
-        }
-
         return snapshot
     }
 
@@ -143,29 +127,6 @@ class SathiAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun logChunked(tag: String, header: String, body: String) {
-        Log.d(tag, header)
-        if (body.length <= LOGCAT_CHUNK_SIZE) {
-            Log.d(tag, body)
-            return
-        }
-        var start = 0
-        var chunkIndex = 1
-        while (start < body.length) {
-            val end = (start + LOGCAT_CHUNK_SIZE).coerceAtMost(body.length)
-            Log.d(tag, "(part $chunkIndex) ${body.substring(start, end)}")
-            start = end
-            chunkIndex++
-        }
-    }
-
-    private fun eventTypeName(eventType: Int): String = when (eventType) {
-        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "WINDOW_STATE"
-        AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> "CONTENT_CHANGED"
-        AccessibilityEvent.TYPE_VIEW_SCROLLED -> "VIEW_SCROLLED"
-        else -> "EVENT_$eventType"
-    }
-
     private fun clearServiceReference() {
         OverlayManager.hide()
         if (instance === this) {
@@ -177,9 +138,7 @@ class SathiAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "SathiAccessibility"
-        const val TREE_LOG_TAG = "SathiUiTree"
         private const val CONTENT_THROTTLE_MS = 350L
-        private const val LOGCAT_CHUNK_SIZE = 3500
 
         @Volatile
         var instance: SathiAccessibilityService? = null
@@ -188,18 +147,7 @@ class SathiAccessibilityService : AccessibilityService() {
         private val _isServiceConnected = MutableStateFlow(false)
         val isServiceConnected: StateFlow<Boolean> = _isServiceConnected.asStateFlow()
 
-        private val _debugLoggingEnabled = MutableStateFlow(true)
-        val debugLoggingEnabled: StateFlow<Boolean> = _debugLoggingEnabled.asStateFlow()
-
         private val _latestSnapshot = MutableStateFlow<UiScreenSnapshot?>(null)
         val latestSnapshot: StateFlow<UiScreenSnapshot?> = _latestSnapshot.asStateFlow()
-
-        private val _latestSnapshotJson = MutableStateFlow("")
-        val latestSnapshotJson: StateFlow<String> = _latestSnapshotJson.asStateFlow()
-
-        fun setDebugLoggingEnabled(enabled: Boolean) {
-            _debugLoggingEnabled.value = enabled
-            Log.i(TAG, "UI tree Logcat debug logging set to $enabled")
-        }
     }
 }

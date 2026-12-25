@@ -11,23 +11,11 @@ import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import com.example.sahayogi_sathi.accessibility.SathiAccessibilityService
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
-enum class OverlayWindowMode {
+private enum class OverlayWindowMode {
     NONE,
     ACCESSIBILITY_OVERLAY,
     APPLICATION_OVERLAY,
-}
-
-data class OverlayUiState(
-    val activeCommand: OverlayCommand = OverlayCommand.None,
-    val windowMode: OverlayWindowMode = OverlayWindowMode.NONE,
-    val lastError: String? = null,
-) {
-    val isVisible: Boolean
-        get() = activeCommand !is OverlayCommand.None
 }
 
 /**
@@ -44,9 +32,6 @@ object OverlayManager {
     private var windowManager: WindowManager? = null
     private var overlayView: GuidanceOverlayView? = null
     private var attachedWindowMode: OverlayWindowMode = OverlayWindowMode.NONE
-
-    private val _state = MutableStateFlow(OverlayUiState())
-    val state: StateFlow<OverlayUiState> = _state.asStateFlow()
 
     fun showHighlight(context: Context, screenBounds: RectF): Boolean =
         show(context, OverlayCommand.HighlightRect(screenBounds))
@@ -72,11 +57,7 @@ object OverlayManager {
         }
 
         if (targetMode == OverlayWindowMode.NONE) {
-            _state.value = OverlayUiState(
-                activeCommand = OverlayCommand.None,
-                windowMode = OverlayWindowMode.NONE,
-                lastError = "PERMISSION_MISSING",
-            )
+            Log.w(TAG, "Cannot show overlay: required permission is missing")
             return false
         }
 
@@ -84,11 +65,6 @@ object OverlayManager {
         runOnMain {
             attachIfNeeded(hostContext, targetMode)
             overlayView?.setCommand(command)
-            _state.value = OverlayUiState(
-                activeCommand = command,
-                windowMode = attachedWindowMode,
-                lastError = null,
-            )
         }
         return true
     }
@@ -106,7 +82,6 @@ object OverlayManager {
             overlayView = null
             windowManager = null
             attachedWindowMode = OverlayWindowMode.NONE
-            _state.value = OverlayUiState()
         }
     }
 
@@ -163,11 +138,6 @@ object OverlayManager {
             Log.i(TAG, "Overlay attached using $targetMode")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to attach overlay window ($targetMode): ${e.message}", e)
-            _state.value = OverlayUiState(
-                activeCommand = OverlayCommand.None,
-                windowMode = OverlayWindowMode.NONE,
-                lastError = e.message ?: "Failed to attach overlay",
-            )
         }
     }
 
