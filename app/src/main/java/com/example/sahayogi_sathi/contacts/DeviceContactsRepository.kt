@@ -128,25 +128,20 @@ object DeviceContactsRepository {
             val idColumn = result.getColumnIndexOrThrow(Phone.CONTACT_ID)
             val nameColumn = result.getColumnIndexOrThrow(Phone.DISPLAY_NAME)
             val numberColumn = result.getColumnIndexOrThrow(Phone.NUMBER)
-            val primaryColumn = result.getColumnIndexOrThrow(Phone.IS_SUPER_PRIMARY)
-            val contactsById = linkedMapOf<Long, PhoneContact>()
+            val contacts = mutableListOf<PhoneContact>()
             while (result.moveToNext()) {
                 val contactId = result.getLong(idColumn)
                 val displayName = result.getString(nameColumn).orEmpty().trim()
                 val phoneNumber = result.getString(numberColumn).orEmpty().trim()
                 if (displayName.isBlank() || phoneNumber.isBlank()) continue
 
-                val existing = contactsById[contactId]
-                val isPrimaryNumber = result.getInt(primaryColumn) != 0
-                if (existing == null || isPrimaryNumber) {
-                    contactsById[contactId] = PhoneContact(
-                        id = contactId,
-                        displayName = displayName,
-                        phoneNumber = phoneNumber,
-                    )
-                }
+                contacts += PhoneContact(
+                    id = contactId,
+                    displayName = displayName,
+                    phoneNumber = phoneNumber,
+                )
             }
-            contactsById.values.toList()
+            ContactDeduplicator.merge(contacts)
         }
     }
 }

@@ -7,6 +7,7 @@ data class PhoneContact(
     val id: Long,
     val displayName: String,
     val phoneNumber: String,
+    val phoneNumbers: List<String> = listOf(phoneNumber),
 )
 
 data class PreparedPhoneContact internal constructor(
