@@ -38,6 +38,7 @@ import com.example.sahayogi_sathi.contacts.ContactMatcher
 import com.example.sahayogi_sathi.contacts.ContactResolutionState
 import com.example.sahayogi_sathi.contacts.DeviceContactsRepository
 import com.example.sahayogi_sathi.contacts.PhoneContact
+import com.example.sahayogi_sathi.contacts.RecentContactsStore
 import com.example.sahayogi_sathi.engine.GuideOrchestrator
 import com.example.sahayogi_sathi.speech.ConfirmationResponse
 import com.example.sahayogi_sathi.speech.ConfirmationResponseParser
@@ -94,6 +95,7 @@ fun SahayogiSetupScreen() {
     var voicePermissionError by remember { mutableStateOf<String?>(null) }
     var contactMatchMessage by remember { mutableStateOf<String?>(null) }
     var contactResolution by remember { mutableStateOf<ContactResolutionState>(ContactResolutionState.Idle) }
+    var recentContacts by remember { mutableStateOf(RecentContactsStore.load(context)) }
     var pendingSpokenNames by remember { mutableStateOf(emptyList<String>()) }
     var confirmationRetryUsed by remember { mutableStateOf(false) }
     var confirmationListening by remember { mutableStateOf(false) }
@@ -180,6 +182,7 @@ fun SahayogiSetupScreen() {
         voiceYesBlinking = false
         speechRecognitionManager.stopListening()
         ttsManager.stop()
+        recentContacts = RecentContactsStore.recordConfirmed(context, contact)
         contactName = contact.displayName
         contactResolution = ContactResolutionState.Idle
         contactMatchMessage = null
@@ -202,6 +205,7 @@ fun SahayogiSetupScreen() {
     }
 
     fun showContactConfirmation(contact: PhoneContact) {
+        speechRecognitionManager.stopListening()
         contactName = contact.displayName
         contactResolution = ContactResolutionState.Confirming(contact)
         contactMatchMessage = null
@@ -562,6 +566,7 @@ fun SahayogiSetupScreen() {
             isListening = speechRecognitionState.isListening,
             voiceStatusText = voiceStatusText,
             contactResolution = contactResolution,
+            recentContacts = recentContacts,
             contactMatchMessage = contactMatchMessage,
             isConfirmingYes = voiceYesBlinking,
             onContactNameChange = {
@@ -590,11 +595,7 @@ fun SahayogiSetupScreen() {
                     }
                 }
             },
-            onSelectContactPreset = {
-                contactName = it
-                contactResolution = ContactResolutionState.Idle
-                contactMatchMessage = null
-            },
+            onSelectRecentContact = ::showContactConfirmation,
             onChooseFromContacts = {
                 try {
                     contactPickerLauncher.launch(null)

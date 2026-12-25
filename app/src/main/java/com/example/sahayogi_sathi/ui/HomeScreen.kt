@@ -58,11 +58,12 @@ fun HomeScreen(
     isListening: Boolean,
     voiceStatusText: String?,
     contactResolution: ContactResolutionState,
+    recentContacts: List<PhoneContact>,
     contactMatchMessage: String?,
     isConfirmingYes: Boolean,
     onContactNameChange: (String) -> Unit,
     onVoiceInput: () -> Unit,
-    onSelectContactPreset: (String) -> Unit,
+    onSelectRecentContact: (PhoneContact) -> Unit,
     onChooseFromContacts: () -> Unit,
     onConfirmContact: () -> Unit,
     onChooseContact: (PhoneContact) -> Unit,
@@ -209,33 +210,31 @@ fun HomeScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.guide_voice_quick_picks),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        listOf(
-                            R.string.guide_preset_kevin,
-                            R.string.guide_preset_mom,
-                            R.string.guide_preset_alex,
-                        ).forEach { presetId ->
-                            val preset = stringResource(presetId)
-                            AssistChip(
-                                enabled = contactResolution != ContactResolutionState.Loading,
-                                onClick = { onSelectContactPreset(preset) },
-                                modifier = Modifier.heightIn(min = 56.dp),
-                                label = {
-                                    Text(
-                                        text = preset,
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                },
-                            )
+                if (recentContacts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = stringResource(R.string.guide_voice_quick_picks),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            recentContacts.forEach { recentContact ->
+                                AssistChip(
+                                    enabled = contactResolution != ContactResolutionState.Loading &&
+                                        contactResolution !is ContactResolutionState.Confirming,
+                                    onClick = { onSelectRecentContact(recentContact) },
+                                    modifier = Modifier.heightIn(min = 56.dp),
+                                    label = {
+                                        Text(
+                                            text = recentContact.displayName,
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                    },
+                                )
+                            }
                         }
                     }
                 }

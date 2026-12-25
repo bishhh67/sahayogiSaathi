@@ -55,9 +55,6 @@
     <string name="guide_voice_no_permission">Microphone permission is required.</string>
     <string name="guide_voice_network_error">Speech recognition could not connect. Check the internet connection and try again.</string>
     <string name="guide_voice_prompt">Say who you want to call.</string>
-    <string name="guide_preset_kevin">Kevin</string>
-    <string name="guide_preset_mom">Mom</string>
-    <string name="guide_preset_alex">Alex</string>
     <string name="contacts_permission_title">Match your spoken name</string>
     <string name="contacts_permission_reason">Allow access to match the name you say with a saved contact. Your contacts stay on this device.</string>
     <string name="contacts_permission_allow">Allow contact matching</string>
