@@ -519,14 +519,14 @@ private fun GuideSessionCard(
                     color = MaterialTheme.colorScheme.secondary,
                 )
             }
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedButton(
                     onClick = onRepeatInstruction,
                     enabled = guideState.currentInstruction.isNotBlank(),
-                    modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Text(
@@ -537,7 +537,7 @@ private fun GuideSessionCard(
                 OutlinedButton(
                     onClick = onStopGuidance,
                     enabled = guideState.isRunning,
-                    modifier = Modifier.weight(1f).heightIn(min = 56.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Text(
