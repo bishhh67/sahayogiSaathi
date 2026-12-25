@@ -1,7 +1,10 @@
 package com.example.sahayogi_sathi
 
+import android.graphics.RectF
 import com.example.sahayogi_sathi.accessibility.InteractiveWindowSnapshot
 import com.example.sahayogi_sathi.accessibility.NotificationShadeDetector
+import com.example.sahayogi_sathi.overlay.OverlayCommand
+import com.example.sahayogi_sathi.overlay.OverlayPausePolicy
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,5 +53,27 @@ class NotificationShadeDetectorTest {
     @Test
     fun invalidScreenDimensionsDoNotReportShade() {
         assertFalse(NotificationShadeDetector.isOpen(emptyList(), 0, 2_000))
+    }
+
+    @Test
+    fun pausingHighlightDoesNotClearPanelSwipeArrow() {
+        assertTrue(
+            OverlayPausePolicy.shouldHideHighlightOnPause(
+                command = OverlayCommand.HighlightRect(RectF(0f, 0f, 100f, 100f)),
+                panelOverlayActive = false,
+            ),
+        )
+        assertFalse(
+            OverlayPausePolicy.shouldHideHighlightOnPause(
+                command = OverlayCommand.SwipeUp,
+                panelOverlayActive = true,
+            ),
+        )
+        assertFalse(
+            OverlayPausePolicy.shouldHideHighlightOnPause(
+                command = OverlayCommand.HighlightRect(RectF(0f, 0f, 100f, 100f)),
+                panelOverlayActive = true,
+            ),
+        )
     }
 }

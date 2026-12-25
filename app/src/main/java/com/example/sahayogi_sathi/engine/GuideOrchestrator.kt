@@ -353,7 +353,8 @@ object GuideOrchestrator {
         if (!_state.value.isRunning) return
 
         if (panelOpen) {
-            OverlayManager.hide()
+            OverlayManager.hideHighlight()
+            appContext?.let(OverlayManager::showNotificationPanelSwipeUp)
             val instruction = "The notification panel is open. Swipe up from the bottom of the screen to close it. I will continue from where we left off."
             _state.value = _state.value.copy(
                 currentInstruction = instruction,
@@ -362,6 +363,7 @@ object GuideOrchestrator {
             )
             ttsManager?.speak(instruction)
         } else {
+            OverlayManager.clearNotificationPanelSwipeUp()
             _state.value = _state.value.copy(
                 statusMessage = "Notification panel closed. Resuming this step.",
                 isPausedForSystemPanel = false,
@@ -524,7 +526,9 @@ object GuideOrchestrator {
 
         autofillJob = scope.launch {
             delay(PRE_AUTOFILL_HIGHLIGHT_DELAY_MS)
-            if (!_state.value.isRunning) return@launch
+            if (!_state.value.isRunning || SathiAccessibilityService.isNotificationShadeOpen.value) {
+                return@launch
+            }
 
             val result = AccessibilityActionExecutor.autofillSearchBar(
                 service = service,
@@ -539,7 +543,7 @@ object GuideOrchestrator {
                         autofillStatus = "Autofilled \"$query\" (${result.method})",
                     )
                     delay(POST_AUTOFILL_REFRESH_DELAY_MS)
-                    if (_state.value.isRunning) {
+                    if (_state.value.isRunning && !SathiAccessibilityService.isNotificationShadeOpen.value) {
                         service.captureSnapshotNow()
                     }
                 }

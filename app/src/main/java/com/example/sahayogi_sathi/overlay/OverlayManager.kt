@@ -18,6 +18,13 @@ private enum class OverlayWindowMode {
     APPLICATION_OVERLAY,
 }
 
+internal object OverlayPausePolicy {
+    fun shouldHideHighlightOnPause(
+        command: OverlayCommand,
+        panelOverlayActive: Boolean,
+    ): Boolean = !panelOverlayActive && command is OverlayCommand.HighlightRect
+}
+
 /**
  * Manages a single full-screen, non-touchable, non-focusable overlay window
  * via [WindowManager]. Prefers `TYPE_ACCESSIBILITY_OVERLAY` when the
@@ -32,6 +39,8 @@ object OverlayManager {
     private var windowManager: WindowManager? = null
     private var overlayView: GuidanceOverlayView? = null
     private var attachedWindowMode: OverlayWindowMode = OverlayWindowMode.NONE
+    private var currentCommand: OverlayCommand = OverlayCommand.None
+    private var isPanelOverlayActive: Boolean = false
 
     fun showHighlight(context: Context, screenBounds: RectF): Boolean =
         show(context, OverlayCommand.HighlightRect(screenBounds))
@@ -57,6 +66,28 @@ object OverlayManager {
     fun showBackButtonHint(context: Context): Boolean =
         show(context, OverlayCommand.BackButtonHint)
 
+    fun showNotificationPanelSwipeUp(context: Context): Boolean {
+        isPanelOverlayActive = true
+        return show(context, OverlayCommand.SwipeUp)
+    }
+
+    fun hideHighlight() {
+        runOnMain {
+            if (OverlayPausePolicy.shouldHideHighlightOnPause(currentCommand, isPanelOverlayActive)) {
+                hideInternal()
+            }
+        }
+    }
+
+    fun clearNotificationPanelSwipeUp() {
+        runOnMain {
+            if (isPanelOverlayActive) {
+                isPanelOverlayActive = false
+                hideInternal()
+            }
+        }
+    }
+
     fun show(context: Context, command: OverlayCommand): Boolean {
         if (command is OverlayCommand.None) {
             hide()
@@ -79,6 +110,7 @@ object OverlayManager {
         val hostContext: Context = service ?: appContext
         runOnMain {
             attachIfNeeded(hostContext, targetMode)
+            currentCommand = command
             overlayView?.setCommand(command)
         }
         return true
@@ -86,18 +118,24 @@ object OverlayManager {
 
     fun hide() {
         runOnMain {
-            overlayView?.let { view ->
-                view.setCommand(OverlayCommand.None)
-                try {
-                    windowManager?.removeViewImmediate(view)
-                } catch (e: IllegalArgumentException) {
-                    Log.d(TAG, "Overlay view already detached: ${e.message}")
-                }
-            }
-            overlayView = null
-            windowManager = null
-            attachedWindowMode = OverlayWindowMode.NONE
+            isPanelOverlayActive = false
+            hideInternal()
         }
+    }
+
+    private fun hideInternal() {
+        currentCommand = OverlayCommand.None
+        overlayView?.let { view ->
+            view.setCommand(OverlayCommand.None)
+            try {
+                windowManager?.removeViewImmediate(view)
+            } catch (e: IllegalArgumentException) {
+                Log.d(TAG, "Overlay view already detached: ${e.message}")
+            }
+        }
+        overlayView = null
+        windowManager = null
+        attachedWindowMode = OverlayWindowMode.NONE
     }
 
     private fun attachIfNeeded(hostContext: Context, targetMode: OverlayWindowMode) {
