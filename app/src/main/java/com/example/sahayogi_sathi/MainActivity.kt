@@ -1,6 +1,7 @@
 package com.example.sahayogi_sathi
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -132,6 +133,8 @@ fun SahayogiSetupScreen() {
     val contactChoicePrompt = stringResource(R.string.contact_choice_prompt)
     val contactPermissionDeniedText = stringResource(R.string.contact_permission_denied)
     val contactMatchErrorText = stringResource(R.string.contact_match_error)
+    val contactPickerErrorText = stringResource(R.string.contact_picker_error)
+    val contactPickerUnavailableText = stringResource(R.string.contact_picker_unavailable)
     val contactChoiceFeedbackText = stringResource(R.string.contact_choice_feedback)
 
     fun markContactsPermissionAttempted() {
@@ -280,6 +283,45 @@ fun SahayogiSetupScreen() {
         }
     }
 
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickContact(),
+    ) { contactUri ->
+        if (contactUri != null) {
+            coroutineScope.launch {
+                try {
+                    val selectedContact = DeviceContactsRepository.loadPickedContact(context, contactUri)
+                    if (selectedContact == null) {
+                        contactName = ""
+                        contactResolution = ContactResolutionState.Failed(contactPickerErrorText)
+                        contactMatchMessage = contactPickerErrorText
+                    } else {
+                        contactName = ""
+                        contactResolution = ContactResolutionState.Confirming(selectedContact)
+                        contactMatchMessage = null
+                        ttsManager.speak(
+                            context.getString(
+                                R.string.contact_confirmation_message,
+                                selectedContact.displayName,
+                            ),
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "Contact picker result could not be read", e)
+                    contactName = ""
+                    contactResolution = ContactResolutionState.Failed(contactPickerErrorText)
+                    contactMatchMessage = contactPickerErrorText
+                } catch (e: RuntimeException) {
+                    Log.e(TAG, "Could not load the selected contact", e)
+                    contactName = ""
+                    contactResolution = ContactResolutionState.Failed(contactPickerErrorText)
+                    contactMatchMessage = contactPickerErrorText
+                }
+            }
+        }
+    }
+
     val microphonePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -390,6 +432,16 @@ fun SahayogiSetupScreen() {
                 contactName = it
                 contactResolution = ContactResolutionState.Idle
                 contactMatchMessage = null
+            },
+            onChooseFromContacts = {
+                try {
+                    contactPickerLauncher.launch(null)
+                } catch (e: ActivityNotFoundException) {
+                    Log.w(TAG, "No system contact picker is available", e)
+                    contactName = ""
+                    contactResolution = ContactResolutionState.Failed(contactPickerUnavailableText)
+                    contactMatchMessage = contactPickerUnavailableText
+                }
             },
             onConfirmContact = {
                 (contactResolution as? ContactResolutionState.Confirming)

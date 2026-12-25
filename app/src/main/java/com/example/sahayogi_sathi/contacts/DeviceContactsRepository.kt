@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.ContactsContract.Contacts
 import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -41,6 +43,36 @@ object DeviceContactsRepository {
 
     suspend fun loadContacts(context: Context): List<PhoneContact> =
         loadPreparedContacts(context).map(PreparedPhoneContact::contact)
+
+    suspend fun loadPickedContact(context: Context, contactUri: Uri): PhoneContact? =
+        withContext(Dispatchers.IO) {
+            val projection = arrayOf(Contacts._ID, Contacts.DISPLAY_NAME)
+            val cursor = context.applicationContext.contentResolver.query(
+                contactUri,
+                projection,
+                null,
+                null,
+                null,
+            ) ?: throw IllegalStateException("Contact picker returned no readable contact")
+
+            cursor.use { result ->
+                if (!result.moveToFirst()) return@use null
+                val id = result.getLong(result.getColumnIndexOrThrow(Contacts._ID))
+                val displayName = result.getString(
+                    result.getColumnIndexOrThrow(Contacts.DISPLAY_NAME),
+                ).orEmpty().trim()
+                if (displayName.isBlank()) {
+                    null
+                } else {
+                    PhoneContact(
+                        id = id,
+                        displayName = displayName,
+                        phoneNumber = "",
+                        phoneNumbers = emptyList(),
+                    )
+                }
+            }
+        }
 
     suspend fun loadPreparedContacts(context: Context): List<PreparedPhoneContact> =
         withContext(Dispatchers.IO) {

@@ -28,6 +28,40 @@ class ContactMatcherTest {
     }
 
     @Test
+    fun nepaliTransliterationMatchesPodelToPoudel() {
+        val expected = contact(1, "Manjil Poudel")
+        val contacts = listOf(expected, contact(2, "Manjil Shrestha"))
+
+        listOf("Manjil podel", "Manjil Paudel").forEach { spokenName ->
+            assertEquals(
+                ContactMatchResult.Unique(expected),
+                ContactMatcher.match(listOf(spokenName), contacts),
+            )
+        }
+    }
+
+    @Test
+    fun nepaliTransliterationMatchesBikashToVikas() {
+        val expected = contact(1, "Bikash Rai")
+
+        val result = ContactMatcher.match(listOf("Vikas"), listOf(expected))
+
+        assertEquals(ContactMatchResult.Unique(expected), result)
+    }
+
+    @Test
+    fun fullNameAlternativeBeatsAmbiguousFirstNameAlternative() {
+        val expected = contact(1, "Kevin Sharma")
+
+        val result = ContactMatcher.match(
+            listOf("Kevin Sharma", "Kevin"),
+            listOf(expected, contact(2, "Kevin Patel")),
+        )
+
+        assertEquals(ContactMatchResult.Unique(expected), result)
+    }
+
+    @Test
     fun duplicateFirstNamesRequireAChoice() {
         val contacts = listOf(
             contact(1, "Kevin Sharma"),
@@ -94,7 +128,7 @@ class ContactMatcherTest {
         assertEquals(contacts[0], ContactMatcher.selectFromSpeech(listOf("Keven Sharma"), contacts))
         assertEquals(null, ContactMatcher.selectFromSpeech(listOf("Kevin"), contacts))
         assertEquals(
-            null,
+            contact(3, "Kevin"),
             ContactMatcher.selectFromSpeech(
                 listOf("Kevin"),
                 listOf(contact(3, "Kevin"), contacts[0]),

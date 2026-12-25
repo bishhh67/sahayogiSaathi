@@ -26,4 +26,20 @@ class VoiceGoalParserTest {
     fun acceptsContactNameWithoutCommand() {
         assertEquals("Mom", VoiceGoalParser.extractContactName("Mom"))
     }
+
+    @Test
+    fun stripsExpandedCallAndRelationPhrases() {
+        assertEquals(
+            "Manjil Podel",
+            VoiceGoalParser.extractContactName(
+                "I'd like to video call my grandson Manjil Podel on WhatsApp.",
+            ),
+        )
+    }
+
+    @Test
+    fun keepsStandaloneMomAndRejectsRelationWithoutName() {
+        assertEquals("Mom", VoiceGoalParser.extractContactName("Please call Mom"))
+        assertEquals("", VoiceGoalParser.extractContactName("Call my grandson"))
+    }
 }

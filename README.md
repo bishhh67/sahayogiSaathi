@@ -6,7 +6,7 @@ The guidance flow reads the visible UI hierarchy, speaks calm step-by-step instr
 
 ## On-device contact matching
 
-When a spoken name is matched against saved contacts, the app requests Contacts permission on demand and reads phone contacts locally. Records sharing a normalized phone number or a case/space-normalized name are merged, retaining their distinct numbers. A single likely match requires confirmation; ambiguous matches show up to three choices that can be selected by name or ordinal, or bypassed by typing. Contact records and candidate lists stay on the device; only the confirmed display name is used by the existing guided-call flow. If permission is declined, spoken-name and manual-entry behavior remain available.
+When a spoken name is matched against saved contacts, the app requests Contacts permission on demand and reads phone contacts locally. Records sharing a normalized phone number or a case/space-normalized name are merged, retaining their distinct numbers. A single likely match requires confirmation; ambiguous matches show up to three close choices that can be selected by name or ordinal. Users can type a name or use Android's system contact picker as a manual fallback. Contact records and candidate lists stay on the device; only the confirmed display name is used by the existing guided-call flow. If permission is declined, spoken-name and manual-entry behavior remain available.
 
 Debug builds log voice-path timings under `SathiSpeech`, `SathiContacts`, `SahayogiMain`, `SathiTts`, and `SathiLlm`: mic tap to listening, end of speech to result, contact load/refresh, matching, text-to-speech start, and LLM recovery duration. Timing logs exclude spoken names and contact records.
 
@@ -33,7 +33,7 @@ If at step 3 the user opens **Facebook** (`com.facebook.katana`), the Rule Engin
 
 ## Current status
 
-The app includes the Home and Settings screens, accessibility guidance, speech input/output, on-device contact matching, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 30 local unit tests pass. Home and Settings were inspected on-device during development; the latest layout edits were visually checked in Compose previews at 360 x 804 dp. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
+The app includes the Home and Settings screens, accessibility guidance, speech input/output, on-device contact matching, the local rule engine, and LLM-based deviation recovery. The debug build succeeds and 37 local unit tests pass. Home and Settings were inspected on-device during development; the latest layout edits were visually checked in Compose previews at 360 x 804 dp. These checks do not verify the full WhatsApp flow end to end. During manual UI smoke tests, stop before the final WhatsApp video-call action; do not place a real call.
 
 ## Stack
 

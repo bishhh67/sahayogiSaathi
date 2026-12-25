@@ -71,6 +71,9 @@
     <string name="contact_choice_feedback">I did not recognize that choice. Say the name or say first, second or third.</string>
     <string name="contact_choice_top_notice">Showing the %1$d closest matches.</string>
     <string name="contact_none_of_these">None of these — say or type the name</string>
+    <string name="contact_choose_from_contacts">Choose from contacts</string>
+    <string name="contact_picker_unavailable">The contact picker is not available. Type the contact name instead.</string>
+    <string name="contact_picker_error">I could not read that contact. Choose another contact or type the name.</string>
     <string name="contact_matching">Checking your contacts on this device…</string>
     <string name="contact_no_match">I could not find a close match for “%1$s”. Say the name again or type it.</string>
     <string name="contact_try_again">Okay. Say the right name again or type it.</string>

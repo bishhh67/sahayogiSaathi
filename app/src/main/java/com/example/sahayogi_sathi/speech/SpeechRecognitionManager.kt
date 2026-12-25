@@ -179,27 +179,40 @@ class SpeechRecognitionManager(context: Context) {
 
 object VoiceGoalParser {
     private val callPrefix = Regex(
-        "^(?:(?:please|can you|i want to|i'd like to)\\s+)*(?:video\\s+)?call\\s+",
+        "^(?:(?:please|can|could|would|i|want|need|like|to|you)\\s+)*(?:(?:video|voice)\\s+)?(?:call|phone|ring|dial|contact)\\s+",
         RegexOption.IGNORE_CASE,
     )
     private val relationPrefix = Regex(
-        "^(?:my\\s+)?(?:grandson|granddaughter|son|daughter|husband|wife|mother|father|mom|dad)\\s+",
+        "^(?:my\\s+)?(?:grandson|granddaughter|son|daughter|husband|wife|mother|father|mom|dad|brother|sister|uncle|aunt|cousin|friend)\\s+",
         RegexOption.IGNORE_CASE,
     )
     private val whatsappSuffix = Regex(
-        "\\s+(?:on|using)\\s+(?:the\\s+)?whatsapp\\.?$",
+        "\\s+(?:on|using|via)\\s+(?:the\\s+)?whatsapp\\.?$",
         RegexOption.IGNORE_CASE,
     )
+    private val requestWords = Regex(
+        "\\b(?:please|can|could|would|i|want|need|like|to|you|call|video|voice|phone|ring|dial|contact|my|grandson|granddaughter|son|daughter|husband|wife|mother|father|brother|sister|uncle|aunt|cousin|friend|on|using|via|the|whatsapp)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+    private val contractions = Regex("\\b(?:i['’]d|i['’]ll|i['’]m|i['’]ve)\\b", RegexOption.IGNORE_CASE)
+    private val punctuation = Regex("[,!?;:]+")
+    private val multipleSpaces = Regex("\\s+")
 
     fun extractContactName(utterance: String): String {
         var contact = utterance.trim()
-            .trimEnd('.', '!', '?', ',')
+            .trim('"', '\'')
+            .replace(contractions, " ")
+            .replace(punctuation, " ")
             .replace(callPrefix, "")
-            .replace(relationPrefix, "")
             .replace(whatsappSuffix, "")
             .trim()
 
-        contact = contact.trim('"', '\'')
-        return contact
+        val withoutRelation = contact.replace(relationPrefix, "").trim()
+        if (withoutRelation.isNotEmpty()) contact = withoutRelation
+
+        return contact.replace(requestWords, " ")
+            .trim('"', '\'', '.', '!', '?', ',')
+            .replace(multipleSpaces, " ")
+            .trim()
     }
 }

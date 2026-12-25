@@ -56,6 +56,7 @@ fun HomeScreen(
     onContactNameChange: (String) -> Unit,
     onVoiceInput: () -> Unit,
     onSelectContactPreset: (String) -> Unit,
+    onChooseFromContacts: () -> Unit,
     onConfirmContact: () -> Unit,
     onChooseContact: (PhoneContact) -> Unit,
     onRejectContact: () -> Unit,
@@ -218,6 +219,18 @@ fun HomeScreen(
                             )
                         }
                     }
+                }
+
+                OutlinedButton(
+                    onClick = onChooseFromContacts,
+                    enabled = contactResolution != ContactResolutionState.Loading &&
+                        contactResolution !is ContactResolutionState.Confirming,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.contact_choose_from_contacts),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
 
                 Button(

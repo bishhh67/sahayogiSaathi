@@ -130,14 +130,30 @@ object ContactMatcher {
         val tokenScores = queryTokens.map { queryToken ->
             contactTokens.maxOf { contactToken -> scoreToken(queryToken, contactToken) }
         }
-        if (queryTokens.size == 1 && tokenScores.single() == EXACT_TOKEN_SCORE) {
-            return PARTIAL_NAME_SCORE
+        if (queryTokens.size == 1) {
+            val score = tokenScores.single()
+            return if (score == EXACT_TOKEN_SCORE) {
+                PARTIAL_NAME_SCORE
+            } else {
+                score - SINGLE_TOKEN_MATCH_PENALTY
+            }
         }
-        if (tokenScores.all { it == EXACT_TOKEN_SCORE }) return ALL_TOKENS_SCORE
+        if (tokenScores.all { it == EXACT_TOKEN_SCORE }) {
+            return if (queryTokens.size == contactTokens.size) {
+                ALL_TOKENS_SCORE
+            } else {
+                PARTIAL_FULL_NAME_SCORE
+            }
+        }
 
         val matchedTokens = tokenScores.count { it >= MIN_TOKEN_SCORE }
         if (matchedTokens == 0) return 0
-        return (tokenScores.sum() / queryTokens.size) * matchedTokens / queryTokens.size
+        val score = (tokenScores.sum() / queryTokens.size) * matchedTokens / queryTokens.size
+        return if (queryTokens.size == contactTokens.size) {
+            score
+        } else {
+            score - PARTIAL_FULL_NAME_PENALTY
+        }
     }
 
     private fun scoreToken(query: String, contactToken: String): Int {
@@ -147,7 +163,9 @@ object ContactMatcher {
         ) {
             return 0
         }
-        if (soundex(query) == soundex(contactToken)) return PHONETIC_MATCH_SCORE
+        if (nepaliPhoneticKey(query) == nepaliPhoneticKey(contactToken)) {
+            return NEPALI_PHONETIC_MATCH_SCORE
+        }
 
         val distance = editDistance(query, contactToken)
         val allowedDistance = when (minOf(query.length, contactToken.length)) {
@@ -155,11 +173,13 @@ object ContactMatcher {
             in 5..8 -> 2
             else -> 3
         }
-        return if (distance in 1..allowedDistance) {
+        val spellingScore = if (distance in 1..allowedDistance) {
             SPELLING_MATCH_SCORE - ((distance - 1) * SPELLING_DISTANCE_PENALTY)
-        } else {
-            0
-        }
+        } else 0
+        val phoneticScore = if (soundex(query) == soundex(contactToken)) {
+            PHONETIC_MATCH_SCORE
+        } else 0
+        return maxOf(spellingScore, phoneticScore)
     }
 
     private fun normalizeName(value: String): String =
@@ -169,6 +189,13 @@ object ContactMatcher {
             .replace(NON_NAME_CHARACTERS, " ")
             .trim()
             .replace(MULTIPLE_SPACES, " ")
+
+    private fun nepaliPhoneticKey(value: String): String =
+        value.lowercase(Locale.ROOT)
+            .replace("ou", "o")
+            .replace("au", "o")
+            .replace("sh", "s")
+            .replace('v', 'b')
 
     private fun prepareContact(contact: PhoneContact): PreparedPhoneContact? {
         val normalizedName = normalizeName(contact.displayName)
@@ -238,14 +265,18 @@ object ContactMatcher {
 
     private const val MAX_CHOICES = 3
     private const val MIN_MATCH_SCORE = 70
-    private const val AMBIGUITY_SCORE_GAP = 12
+    private const val AMBIGUITY_SCORE_GAP = 8
     private const val MIN_PHONETIC_TOKEN_LENGTH = 3
     private const val SOUNDEX_LENGTH = 4
     private const val EXACT_NAME_SCORE = 100
     private const val ALL_TOKENS_SCORE = 96
-    private const val PARTIAL_NAME_SCORE = 95
+    private const val PARTIAL_NAME_SCORE = 78
+    private const val SINGLE_TOKEN_MATCH_PENALTY = 12
+    private const val PARTIAL_FULL_NAME_SCORE = 84
+    private const val PARTIAL_FULL_NAME_PENALTY = 12
     private const val EXACT_TOKEN_SCORE = 100
     private const val PHONETIC_MATCH_SCORE = 84
+    private const val NEPALI_PHONETIC_MATCH_SCORE = 90
     private const val SPELLING_MATCH_SCORE = 88
     private const val SPELLING_DISTANCE_PENALTY = 8
     private const val MIN_TOKEN_SCORE = 70
