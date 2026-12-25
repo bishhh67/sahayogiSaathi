@@ -31,6 +31,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+private data class DeferredRecovery(
+    val snapshot: UiScreenSnapshot,
+    val action: RecoveryAction,
+    val source: String,
+)
+
 data class GuideSessionState(
     val isRunning: Boolean = false,
     val isCompleted: Boolean = false,
@@ -44,6 +50,7 @@ data class GuideSessionState(
     val autofillStatus: String? = null,
     val recoverySource: String? = null,
     val recoveryReason: String? = null,
+    val isPausedForSystemPanel: Boolean = false,
 )
 
 /**
@@ -72,8 +79,11 @@ object GuideOrchestrator {
     private var lastExpectedStepId: String? = null
 
     private var snapshotCollectorJob: Job? = null
+    private var systemPanelCollectorJob: Job? = null
     private var autofillJob: Job? = null
     private var recoveryJob: Job? = null
+    private var notificationPanelOpen = false
+    private var deferredRecoveryAction: DeferredRecovery? = null
 
     private val _state = MutableStateFlow(GuideSessionState())
     val state: StateFlow<GuideSessionState> = _state.asStateFlow()
@@ -139,6 +149,9 @@ object GuideOrchestrator {
                 }
             }
         }
+        systemPanelCollectorJob = scope.launch {
+            SathiAccessibilityService.isNotificationShadeOpen.collect(::onNotificationPanelChanged)
+        }
 
         if (goToHome) {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -179,6 +192,10 @@ object GuideOrchestrator {
     private fun stopInternal(hideOverlay: Boolean, stopSpeech: Boolean) {
         snapshotCollectorJob?.cancel()
         snapshotCollectorJob = null
+        systemPanelCollectorJob?.cancel()
+        systemPanelCollectorJob = null
+        notificationPanelOpen = false
+        deferredRecoveryAction = null
         autofillJob?.cancel()
         autofillJob = null
         recoveryJob?.cancel()
@@ -198,6 +215,7 @@ object GuideOrchestrator {
                     "package=${snapshot.packageName}",
             )
         }
+        if (SathiAccessibilityService.isNotificationShadeOpen.value) return
         val ctx = appContext ?: return
         val flow = activeFlow ?: return
         val selfPkg = ctx.packageName
@@ -329,6 +347,42 @@ object GuideOrchestrator {
         }
     }
 
+    private fun onNotificationPanelChanged(panelOpen: Boolean) {
+        if (notificationPanelOpen == panelOpen) return
+        notificationPanelOpen = panelOpen
+        if (!_state.value.isRunning) return
+
+        if (panelOpen) {
+            OverlayManager.hide()
+            val instruction = "The notification panel is open. Swipe up from the bottom of the screen to close it. I will continue from where we left off."
+            _state.value = _state.value.copy(
+                currentInstruction = instruction,
+                statusMessage = "Paused while the notification panel is open.",
+                isPausedForSystemPanel = true,
+            )
+            ttsManager?.speak(instruction)
+        } else {
+            _state.value = _state.value.copy(
+                statusMessage = "Notification panel closed. Resuming this step.",
+                isPausedForSystemPanel = false,
+            )
+            val deferredRecovery = deferredRecoveryAction
+            if (deferredRecovery != null) {
+                deferredRecoveryAction = null
+                appContext?.let { context ->
+                    applyRecoveryAction(
+                        context,
+                        deferredRecovery.snapshot,
+                        deferredRecovery.action,
+                        deferredRecovery.source,
+                    )
+                }
+            } else {
+                SathiAccessibilityService.instance?.captureSnapshotNow()
+            }
+        }
+    }
+
     private fun triggerRecovery(context: Context, deviation: DeviationEvent) {
         recoveryJob?.cancel()
         Log.i(TAG, "Deviation detected (${deviation.type})")
@@ -358,6 +412,11 @@ object GuideOrchestrator {
         action: RecoveryAction,
         source: String,
     ) {
+        if (SathiAccessibilityService.isNotificationShadeOpen.value) {
+            deferredRecoveryAction = DeferredRecovery(snapshot, action, source)
+            return
+        }
+
         when (action.status) {
             RecoveryStatus.RESUME_RULE -> {
                 Log.i(TAG, "Recovery returned RESUME_RULE ($source)")

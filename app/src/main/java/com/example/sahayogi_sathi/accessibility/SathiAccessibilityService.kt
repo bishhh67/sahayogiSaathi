@@ -35,6 +35,7 @@ class SathiAccessibilityService : AccessibilityService() {
         instance = this
         _isServiceConnected.value = true
         Log.i(TAG, "SathiAccessibilityService connected")
+        updateNotificationShadeState()
         captureAndPublish(fallbackPkg = "", source = "service_connected")
     }
 
@@ -43,16 +44,19 @@ class SathiAccessibilityService : AccessibilityService() {
 
         val eventType = event.eventType
         val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        val isWindowsChange = eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
         val isTrackedEvent =
             isWindowChange ||
+                isWindowsChange ||
                 eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
                 eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED
 
         if (!isTrackedEvent) return
 
+        updateNotificationShadeState()
         val nowElapsedMs = SystemClock.elapsedRealtime()
         val sinceLastCaptureMs = nowElapsedMs - lastCaptureElapsedMs
-        if (!isWindowChange && sinceLastCaptureMs < CONTENT_THROTTLE_MS) {
+        if (!isWindowChange && !isWindowsChange && sinceLastCaptureMs < CONTENT_THROTTLE_MS) {
             if (BuildConfig.DEBUG) {
                 Log.d(
                     TAG,
@@ -65,6 +69,7 @@ class SathiAccessibilityService : AccessibilityService() {
         val fallbackPkg = event.packageName?.toString().orEmpty()
         val eventName = when (eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "window_state_changed"
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED -> "windows_changed"
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> "view_scrolled"
             else -> "window_content_changed"
         }
@@ -95,12 +100,14 @@ class SathiAccessibilityService : AccessibilityService() {
     /**
      * Triggers an immediate UI tree capture outside of an event callback.
      */
-    fun captureSnapshotNow(ignoreSelfPackage: Boolean = true): UiScreenSnapshot? =
-        captureAndPublish(
+    fun captureSnapshotNow(ignoreSelfPackage: Boolean = true): UiScreenSnapshot? {
+        updateNotificationShadeState()
+        return captureAndPublish(
             fallbackPkg = "",
             ignoreSelfPackage = ignoreSelfPackage,
             source = "manual_capture",
         )
+    }
 
     fun findSystemBackButtonBounds(): RectF? {
         var backBounds: RectF? = null
@@ -132,6 +139,51 @@ class SathiAccessibilityService : AccessibilityService() {
             }
         }
         return backBounds
+    }
+
+    private fun updateNotificationShadeState() {
+        val (screenWidth, screenHeight) = getScreenDimensions()
+        if (screenWidth <= 0 || screenHeight <= 0) return
+
+        val interactiveWindows = try {
+            windows
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to inspect interactive windows for the notification panel", e)
+            return
+        }
+        val windowSnapshots = mutableListOf<InteractiveWindowSnapshot>()
+        for (window in interactiveWindows) {
+            try {
+                if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) continue
+                val root = try {
+                    window.root
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "Unable to inspect an interactive window for the notification panel", e)
+                    null
+                } ?: continue
+                try {
+                    val bounds = Rect()
+                    window.getBoundsInScreen(bounds)
+                    windowSnapshots += InteractiveWindowSnapshot(
+                        packageName = root.packageName?.toString().orEmpty(),
+                        left = bounds.left,
+                        top = bounds.top,
+                        right = bounds.right,
+                        bottom = bounds.bottom,
+                    )
+                } finally {
+                    recycleRootIfNeeded(root)
+                }
+            } finally {
+                recycleWindowIfNeeded(window)
+            }
+        }
+
+        val panelOpen = NotificationShadeDetector.isOpen(windowSnapshots, screenWidth, screenHeight)
+        if (_isNotificationShadeOpen.value != panelOpen) {
+            _isNotificationShadeOpen.value = panelOpen
+            Log.i(TAG, "Notification panel ${if (panelOpen) "opened" else "closed"}")
+        }
     }
 
     private fun captureAndPublish(
@@ -262,5 +314,8 @@ class SathiAccessibilityService : AccessibilityService() {
 
         private val _latestSnapshot = MutableStateFlow<UiScreenSnapshot?>(null)
         val latestSnapshot: StateFlow<UiScreenSnapshot?> = _latestSnapshot.asStateFlow()
+
+        private val _isNotificationShadeOpen = MutableStateFlow(false)
+        val isNotificationShadeOpen: StateFlow<Boolean> = _isNotificationShadeOpen.asStateFlow()
     }
 }

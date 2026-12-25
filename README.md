@@ -27,6 +27,10 @@ Goal: *"I want to call my grandson Kevin on WhatsApp."*
 
 If at step 3 the user opens **Facebook** (`com.facebook.katana`), the Rule Engine pauses and the LLM sees the screen tree and goal. Back guidance adapts to the current navigation mode: it highlights the system Back button when its bounds are accessible, otherwise shows a navigation-bar hint; gesture navigation gets a left-edge swipe animation. The Rule Engine then resumes.
 
+### System panel pause
+
+The accessibility service checks interactive system windows for a wide notification or quick-settings panel. When a full-width panel covers a substantial part of the display, guidance pauses, the highlight is removed, and the app explains how to close it. A small heads-up notification does not meet the panel-size threshold. Closing the panel triggers a fresh screen capture so the current guide step can resume.
+
 ### Auto-complete mode (Milestone 6, not built yet)
 
 *"Call my grandson Kevin on WhatsApp and do it yourself."* The app narrates briefly while it scrolls, taps and types on its own. It announces each action, confirms before sensitive ones, and always shows a Stop button.
