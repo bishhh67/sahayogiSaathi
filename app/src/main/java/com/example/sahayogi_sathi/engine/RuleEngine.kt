@@ -2,6 +2,7 @@ package com.example.sahayogi_sathi.engine
 
 import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.GuideStep
+import com.example.sahayogi_sathi.model.ScrollAction
 import com.example.sahayogi_sathi.model.StepActionType
 import com.example.sahayogi_sathi.model.TargetMatcher
 import com.example.sahayogi_sathi.model.TaskFlow
@@ -10,8 +11,17 @@ import com.example.sahayogi_sathi.model.UiScreenSnapshot
 
 data class RuleEngineState(
     val sawAppDrawer: Boolean = false,
+    val homeSwipeAttempted: Boolean = false,
+    val lastLauncherLabels: List<LauncherLabelSnapshot> = emptyList(),
+    val lastLauncherGesture: GuideOverlayType? = null,
+    val launcherSearchReversed: Boolean = false,
     val searchAutofillAttempted: Boolean = false,
     val sawVideoCallButton: Boolean = false,
+)
+
+data class LauncherLabelSnapshot(
+    val name: String,
+    val bounds: IntArray,
 )
 
 sealed interface RuleDecision {
@@ -110,21 +120,69 @@ object RuleEngine {
             }
         }
 
-        // Distinguish App Drawer vs Home Screen
-        val looksLikeAppDrawer = state.sawAppDrawer || detectAppDrawer(snapshot)
-        if (looksLikeAppDrawer) {
+        val labels = visibleLauncherLabels(snapshot)
+        val verticalContainer = findScrollableContainer(snapshot, ScrollAxis.VERTICAL)
+        val horizontalContainer = findScrollableContainer(snapshot, ScrollAxis.HORIZONTAL)
+        val hasDrawerSearch = hasDrawerSearch(snapshot)
+        val observedAxis = observedScrollAxis(snapshot)
+
+        val browseAxis = when {
+            hasDrawerSearch -> ScrollAxis.VERTICAL
+            observedAxis != null -> observedAxis
+            state.sawAppDrawer && verticalContainer != null -> ScrollAxis.VERTICAL
+            hasHorizontalPaging(snapshot) -> ScrollAxis.HORIZONTAL
+            verticalContainer != null && labels.size >= MIN_DRAWER_LABELS -> ScrollAxis.VERTICAL
+            horizontalContainer != null && labels.isNotEmpty() -> ScrollAxis.HORIZONTAL
+            state.sawAppDrawer -> ScrollAxis.VERTICAL
+            state.homeSwipeAttempted && labels.size >= MIN_HOME_PAGE_LABELS -> ScrollAxis.HORIZONTAL
+            else -> null
+        }
+
+        if (browseAxis != null) {
             val scrollStep = flow.stepById(STEP_DRAWER_SCROLL)
-                ?: return RuleDecision.Waiting("Scroll down to find WhatsApp.", updatedState = state)
+                ?: return RuleDecision.Waiting("Swipe through the visible apps to find WhatsApp.", updatedState = state)
+            val nextGesture = chooseLauncherGesture(
+                snapshot = snapshot,
+                labels = labels,
+                axis = browseAxis,
+                state = state,
+            )
+            if (nextGesture == null) {
+                return RuleDecision.Waiting(
+                    statusMessage = "I checked both directions on this launcher page. Try another home page or open the app list.",
+                    speakText = "I could not find WhatsApp on this page. Try another home page or open the app list.",
+                    updatedState = state.copy(
+                        sawAppDrawer = browseAxis == ScrollAxis.VERTICAL,
+                        lastLauncherLabels = labels,
+                        launcherSearchReversed = true,
+                    ),
+                )
+            }
+
+            val reachedEnd = snapshot.isScrollEvent &&
+                state.lastLauncherGesture?.let { gestureAxis(it) == browseAxis } == true &&
+                !hasLauncherMovement(snapshot, labels, state.lastLauncherLabels)
+            val updatedState = state.copy(
+                sawAppDrawer = browseAxis == ScrollAxis.VERTICAL,
+                homeSwipeAttempted = state.homeSwipeAttempted,
+                lastLauncherLabels = labels,
+                lastLauncherGesture = nextGesture,
+                launcherSearchReversed = state.launcherSearchReversed || reachedEnd,
+            )
+            val dynamicStep = scrollStep.copy(
+                overlayType = nextGesture,
+                instructionText = launcherInstruction(nextGesture),
+            )
             return RuleDecision.ShowGuide(
-                step = scrollStep,
+                step = dynamicStep,
                 targetNode = null,
-                overlayType = scrollStep.overlayType,
-                speakText = scrollStep.instructionText,
-                updatedState = state.copy(sawAppDrawer = true),
+                overlayType = nextGesture,
+                speakText = dynamicStep.instructionText,
+                updatedState = updatedState,
             )
         }
 
-        // Step 1: Home Screen -> Swipe up
+        // Step 1: Home Screen -> Swipe up to open a drawer before falling back to home pages.
         val homeStep = flow.stepById(STEP_HOME_OPEN_DRAWER)
             ?: return RuleDecision.Waiting("Swipe up to open apps.", updatedState = state)
         return RuleDecision.ShowGuide(
@@ -132,7 +190,13 @@ object RuleEngine {
             targetNode = null,
             overlayType = homeStep.overlayType,
             speakText = homeStep.instructionText,
-            updatedState = state,
+            updatedState = state.copy(
+                sawAppDrawer = false,
+                homeSwipeAttempted = true,
+                lastLauncherLabels = labels,
+                lastLauncherGesture = null,
+                launcherSearchReversed = false,
+            ),
         )
     }
 
@@ -241,23 +305,238 @@ object RuleEngine {
         )
     }
 
-    private fun detectAppDrawer(snapshot: UiScreenSnapshot): Boolean {
-        val hasDrawerSearch = snapshot.nodes.any { node ->
+    private fun hasDrawerSearch(snapshot: UiScreenSnapshot): Boolean =
+        snapshot.nodes.any { node ->
             val combined = "${node.text} ${node.desc} ${node.viewId.orEmpty()}".lowercase()
             combined.contains("search apps") ||
                 combined.contains("find apps") ||
                 combined.contains("app_drawer") ||
                 (combined.contains("search") && node.editable)
         }
-        if (hasDrawerSearch) return true
 
-        val hasScrollableContainer = snapshot.nodes.any { it.scrollable }
-        val appLabelCount = snapshot.nodes.count { node ->
-            node.text.length in 2..20 &&
-                !node.text.contains(':') && // ignore clocks
-                (node.clickable || node.desc.isNotBlank())
+    private fun hasHorizontalPaging(snapshot: UiScreenSnapshot): Boolean =
+        snapshot.nodes.any { node ->
+            ScrollAction.PAGE_LEFT in node.scrollActions ||
+                ScrollAction.PAGE_RIGHT in node.scrollActions
         }
-        return hasScrollableContainer && appLabelCount >= 8
+
+    private fun observedScrollAxis(snapshot: UiScreenSnapshot): ScrollAxis? {
+        if (!snapshot.isScrollEvent) return null
+        val horizontalDelta = kotlin.math.abs(snapshot.scrollDeltaX.toLong())
+        val verticalDelta = kotlin.math.abs(snapshot.scrollDeltaY.toLong())
+        return when {
+            horizontalDelta == 0L && verticalDelta == 0L -> null
+            horizontalDelta > verticalDelta -> ScrollAxis.HORIZONTAL
+            else -> ScrollAxis.VERTICAL
+        }
+    }
+
+    private fun findScrollableContainer(
+        snapshot: UiScreenSnapshot,
+        axis: ScrollAxis,
+    ): UiNodeSnapshot? = snapshot.nodes
+        .asSequence()
+        .filter { it.scrollable || it.scrollActions.isNotEmpty() }
+        .filter { scrollAxis(it) == axis }
+        .maxByOrNull { node ->
+            (node.bounds[2] - node.bounds[0]).coerceAtLeast(0) *
+                (node.bounds[3] - node.bounds[1]).coerceAtLeast(0)
+        }
+
+    private fun scrollAxis(node: UiNodeSnapshot): ScrollAxis? {
+        val actions = node.scrollActions
+        val hasHorizontalPageActions = actions.any {
+            it == ScrollAction.PAGE_LEFT || it == ScrollAction.PAGE_RIGHT
+        }
+        val hasVerticalPageActions = actions.any {
+            it == ScrollAction.PAGE_UP || it == ScrollAction.PAGE_DOWN
+        }
+        val hasHorizontalActions = hasHorizontalPageActions || actions.any {
+            it == ScrollAction.LEFT || it == ScrollAction.RIGHT ||
+                it == ScrollAction.PAGE_LEFT || it == ScrollAction.PAGE_RIGHT
+        }
+        val hasVerticalActions = hasVerticalPageActions || actions.any {
+            it == ScrollAction.UP || it == ScrollAction.DOWN ||
+                it == ScrollAction.PAGE_UP || it == ScrollAction.PAGE_DOWN
+        }
+        return when {
+            hasHorizontalPageActions && !hasVerticalPageActions -> ScrollAxis.HORIZONTAL
+            hasVerticalPageActions && !hasHorizontalPageActions -> ScrollAxis.VERTICAL
+            hasHorizontalPageActions && hasVerticalPageActions -> axisFromBounds(node)
+            hasHorizontalActions && hasVerticalActions -> axisFromBounds(node)
+            hasHorizontalActions -> ScrollAxis.HORIZONTAL
+            hasVerticalActions -> ScrollAxis.VERTICAL
+            actions.contains(ScrollAction.FORWARD) || actions.contains(ScrollAction.BACKWARD) ->
+                ScrollAxis.VERTICAL
+            else -> null
+        }
+    }
+
+    private fun axisFromBounds(node: UiNodeSnapshot): ScrollAxis {
+        val width = node.bounds[2] - node.bounds[0]
+        val height = node.bounds[3] - node.bounds[1]
+        return if (width > height) ScrollAxis.HORIZONTAL else ScrollAxis.VERTICAL
+    }
+
+    private fun visibleLauncherLabels(snapshot: UiScreenSnapshot): List<LauncherLabelSnapshot> {
+        val seen = mutableSetOf<String>()
+        return snapshot.nodes.mapNotNull { node ->
+            if (!node.clickable || node.editable) return@mapNotNull null
+            val rawName = (node.text.ifBlank { node.desc })
+                .substringBefore(',')
+                .trim()
+            val normalized = rawName.lowercase().replace(Regex("\\s+"), " ")
+            if (normalized.length !in 2..MAX_APP_LABEL_LENGTH ||
+                normalized.contains(':') ||
+                normalized in NON_APP_LABELS ||
+                normalized.any(Char::isLetter).not() ||
+                !seen.add(normalized)
+            ) {
+                return@mapNotNull null
+            }
+            LauncherLabelSnapshot(rawName, node.bounds)
+        }
+    }
+
+    private fun chooseLauncherGesture(
+        snapshot: UiScreenSnapshot,
+        labels: List<LauncherLabelSnapshot>,
+        axis: ScrollAxis,
+        state: RuleEngineState,
+    ): GuideOverlayType? {
+        val previousGesture = state.lastLauncherGesture?.takeIf { gestureAxis(it) == axis }
+        val movement = hasLauncherMovement(snapshot, labels, state.lastLauncherLabels)
+        val reachedEnd = snapshot.isScrollEvent && !movement && previousGesture != null
+        if (reachedEnd && state.launcherSearchReversed) return null
+
+        if (reachedEnd) return oppositeGesture(previousGesture)
+        if (state.launcherSearchReversed && previousGesture != null) {
+            return if (movement && snapshot.isScrollEvent) {
+                observedGesture(snapshot, labels, state.lastLauncherLabels, axis) ?: previousGesture
+            } else {
+                previousGesture
+            }
+        }
+
+        val alphabeticalGesture = alphabeticalGesture(labels, axis)
+        return when {
+            alphabeticalGesture != null -> alphabeticalGesture
+            movement && snapshot.isScrollEvent ->
+                observedGesture(snapshot, labels, state.lastLauncherLabels, axis) ?: previousGesture ?: forwardGesture(axis)
+            previousGesture != null -> previousGesture
+            else -> forwardGesture(axis)
+        }
+    }
+
+    private fun alphabeticalGesture(
+        labels: List<LauncherLabelSnapshot>,
+        axis: ScrollAxis,
+    ): GuideOverlayType? {
+        if (labels.size < MIN_ALPHABETICAL_LABELS) return null
+        val names = labels.map { it.name.lowercase() }
+        val ascending = names.zipWithNext().all { (left, right) -> left <= right }
+        val descending = names.zipWithNext().all { (left, right) -> left >= right }
+        if (!ascending && !descending) return null
+
+        val lowest = if (ascending) names.first() else names.last()
+        val highest = if (ascending) names.last() else names.first()
+        val target = WHATSAPP_LABEL
+        val forward = when {
+            target > highest -> true
+            target < lowest -> false
+            else -> {
+                val middle = names[names.size / 2]
+                if (ascending) target > middle else target < middle
+            }
+        }
+        return if (forward) forwardGesture(axis) else backwardGesture(axis)
+    }
+
+    private fun hasLauncherMovement(
+        snapshot: UiScreenSnapshot,
+        currentLabels: List<LauncherLabelSnapshot>,
+        previousLabels: List<LauncherLabelSnapshot>,
+    ): Boolean {
+        if (currentLabels.map { it.name.lowercase() } != previousLabels.map { it.name.lowercase() }) {
+            return true
+        }
+        val previousByName = previousLabels.associateBy { it.name.lowercase() }
+        if (currentLabels.any { current ->
+                previousByName[current.name.lowercase()]?.bounds?.contentEquals(current.bounds) == false
+            }
+        ) {
+            return true
+        }
+        return snapshot.scrollDeltaX != 0 || snapshot.scrollDeltaY != 0
+    }
+
+    private fun observedGesture(
+        snapshot: UiScreenSnapshot,
+        currentLabels: List<LauncherLabelSnapshot>,
+        previousLabels: List<LauncherLabelSnapshot>,
+        axis: ScrollAxis,
+    ): GuideOverlayType? {
+        val previousByName = previousLabels.associateBy { it.name.lowercase() }
+        val shared = currentLabels.mapNotNull { current ->
+            previousByName[current.name.lowercase()]?.let { previous -> previous to current }
+        }
+        if (shared.isNotEmpty()) {
+            val movement = shared.sumOf { (previous, current) ->
+                if (axis == ScrollAxis.VERTICAL) {
+                    current.bounds[1] + current.bounds[3] - previous.bounds[1] - previous.bounds[3]
+                } else {
+                    current.bounds[0] + current.bounds[2] - previous.bounds[0] - previous.bounds[2]
+                }
+            }
+            if (movement != 0) {
+                return when {
+                    axis == ScrollAxis.VERTICAL && movement < 0 -> GuideOverlayType.SCROLL_DOWN
+                    axis == ScrollAxis.VERTICAL -> GuideOverlayType.SCROLL_UP
+                    axis == ScrollAxis.HORIZONTAL && movement < 0 -> GuideOverlayType.SWIPE_LEFT
+                    else -> GuideOverlayType.SWIPE_RIGHT
+                }
+            }
+        }
+
+        return when {
+            axis == ScrollAxis.VERTICAL && snapshot.scrollDeltaY > 0 -> GuideOverlayType.SCROLL_DOWN
+            axis == ScrollAxis.VERTICAL && snapshot.scrollDeltaY < 0 -> GuideOverlayType.SCROLL_UP
+            axis == ScrollAxis.HORIZONTAL && snapshot.scrollDeltaX > 0 -> GuideOverlayType.SWIPE_LEFT
+            axis == ScrollAxis.HORIZONTAL && snapshot.scrollDeltaX < 0 -> GuideOverlayType.SWIPE_RIGHT
+            else -> null
+        }
+    }
+
+    private fun forwardGesture(axis: ScrollAxis) = when (axis) {
+        ScrollAxis.VERTICAL -> GuideOverlayType.SCROLL_DOWN
+        ScrollAxis.HORIZONTAL -> GuideOverlayType.SWIPE_LEFT
+    }
+
+    private fun backwardGesture(axis: ScrollAxis) = when (axis) {
+        ScrollAxis.VERTICAL -> GuideOverlayType.SCROLL_UP
+        ScrollAxis.HORIZONTAL -> GuideOverlayType.SWIPE_RIGHT
+    }
+
+    private fun oppositeGesture(gesture: GuideOverlayType) = when (gesture) {
+        GuideOverlayType.SCROLL_DOWN -> GuideOverlayType.SCROLL_UP
+        GuideOverlayType.SCROLL_UP -> GuideOverlayType.SCROLL_DOWN
+        GuideOverlayType.SWIPE_LEFT -> GuideOverlayType.SWIPE_RIGHT
+        GuideOverlayType.SWIPE_RIGHT -> GuideOverlayType.SWIPE_LEFT
+        else -> GuideOverlayType.SCROLL_DOWN
+    }
+
+    private fun gestureAxis(gesture: GuideOverlayType) = when (gesture) {
+        GuideOverlayType.SCROLL_DOWN, GuideOverlayType.SCROLL_UP -> ScrollAxis.VERTICAL
+        GuideOverlayType.SWIPE_LEFT, GuideOverlayType.SWIPE_RIGHT -> ScrollAxis.HORIZONTAL
+        else -> null
+    }
+
+    private fun launcherInstruction(gesture: GuideOverlayType) = when (gesture) {
+        GuideOverlayType.SCROLL_DOWN -> "Swipe up on the app list to scroll down toward WhatsApp."
+        GuideOverlayType.SCROLL_UP -> "Swipe down on the app list to scroll up toward WhatsApp."
+        GuideOverlayType.SWIPE_LEFT -> "Swipe left to see the next home screen page and look for WhatsApp."
+        GuideOverlayType.SWIPE_RIGHT -> "Swipe right to return to the previous home screen page and look for WhatsApp."
+        else -> "Swipe through the visible apps to find WhatsApp."
     }
 
     private fun isActiveCallScreen(snapshot: UiScreenSnapshot): Boolean =
@@ -429,4 +708,24 @@ object RuleEngine {
     const val STEP_AUTOFILL_SEARCH = "whatsapp_autofill_search"
     const val STEP_TAP_FILTERED_CONTACT = "whatsapp_tap_filtered_contact"
     const val STEP_TAP_VIDEO_CALL = "whatsapp_tap_video_call"
+
+    private enum class ScrollAxis {
+        VERTICAL,
+        HORIZONTAL,
+    }
+
+    private const val MIN_DRAWER_LABELS = 2
+    private const val MIN_HOME_PAGE_LABELS = 2
+    private const val MIN_ALPHABETICAL_LABELS = 4
+    private const val MAX_APP_LABEL_LENGTH = 40
+    private const val WHATSAPP_LABEL = "whatsapp"
+    private val NON_APP_LABELS = setOf(
+        "search apps",
+        "find apps",
+        "all apps",
+        "apps",
+        "widgets",
+        "recent",
+        "recommended",
+    )
 }

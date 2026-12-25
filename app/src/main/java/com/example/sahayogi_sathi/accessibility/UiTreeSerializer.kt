@@ -3,6 +3,7 @@ package com.example.sahayogi_sathi.accessibility
 import android.graphics.Rect
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.sahayogi_sathi.model.ScrollAction
 import com.example.sahayogi_sathi.model.UiNodeSnapshot
 import com.example.sahayogi_sathi.model.UiScreenSnapshot
 
@@ -21,6 +22,9 @@ object UiTreeSerializer {
         screenWidth: Int,
         screenHeight: Int,
         fallbackPackageName: String = "",
+        isScrollEvent: Boolean = false,
+        scrollDeltaX: Int = 0,
+        scrollDeltaY: Int = 0,
     ): UiScreenSnapshot? {
         if (rootNode == null) return null
 
@@ -43,6 +47,9 @@ object UiTreeSerializer {
             screenWidth = screenWidth,
             screenHeight = screenHeight,
             nodes = nodes,
+            isScrollEvent = isScrollEvent,
+            scrollDeltaX = scrollDeltaX,
+            scrollDeltaY = scrollDeltaY,
         )
     }
 
@@ -73,6 +80,7 @@ object UiTreeSerializer {
                 val clickable = node.isClickable
                 val editable = node.isEditable
                 val scrollable = node.isScrollable
+                val scrollActions = readScrollActions(node)
 
                 val isMeaningful =
                     text.isNotEmpty() ||
@@ -107,6 +115,7 @@ object UiTreeSerializer {
                                 bounds = intArrayOf(left, top, right, bottom),
                                 scrollable = scrollable,
                                 viewId = node.viewIdResourceName,
+                                scrollActions = scrollActions,
                             ),
                         )
                     }
@@ -142,6 +151,24 @@ object UiTreeSerializer {
         if (rawClassName.isNullOrBlank()) return "View"
         return rawClassName.substringAfterLast('.')
     }
+
+    @Suppress("DEPRECATION")
+    private fun readScrollActions(node: AccessibilityNodeInfo) =
+        node.actionList.mapNotNull { action ->
+            when (action.id) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> ScrollAction.FORWARD
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> ScrollAction.BACKWARD
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id -> ScrollAction.UP
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id -> ScrollAction.DOWN
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id -> ScrollAction.LEFT
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id -> ScrollAction.RIGHT
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_UP.id -> ScrollAction.PAGE_UP
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_DOWN.id -> ScrollAction.PAGE_DOWN
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_LEFT.id -> ScrollAction.PAGE_LEFT
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT.id -> ScrollAction.PAGE_RIGHT
+                else -> null
+            }
+        }.toSet()
 
     @Suppress("DEPRECATION")
     private fun recycleIfNeeded(node: AccessibilityNodeInfo) {

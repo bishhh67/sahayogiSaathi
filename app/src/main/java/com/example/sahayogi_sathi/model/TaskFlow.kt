@@ -9,6 +9,9 @@ enum class GuideOverlayType {
     HIGHLIGHT_RECT,
     SWIPE_UP,
     SCROLL_DOWN,
+    SCROLL_UP,
+    SWIPE_LEFT,
+    SWIPE_RIGHT,
 }
 
 enum class StepActionType {

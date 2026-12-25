@@ -51,7 +51,12 @@ class SathiAccessibilityService : AccessibilityService() {
         }
 
         val fallbackPkg = event.packageName?.toString().orEmpty()
-        captureAndPublish(fallbackPkg = fallbackPkg)
+        captureAndPublish(
+            fallbackPkg = fallbackPkg,
+            isScrollEvent = eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            scrollDeltaX = event.scrollDeltaX,
+            scrollDeltaY = event.scrollDeltaY,
+        )
     }
 
     override fun onInterrupt() {
@@ -80,6 +85,9 @@ class SathiAccessibilityService : AccessibilityService() {
     private fun captureAndPublish(
         fallbackPkg: String,
         ignoreSelfPackage: Boolean = true,
+        isScrollEvent: Boolean = false,
+        scrollDeltaX: Int = 0,
+        scrollDeltaY: Int = 0,
     ): UiScreenSnapshot? {
         val root = try {
             rootInActiveWindow
@@ -101,6 +109,9 @@ class SathiAccessibilityService : AccessibilityService() {
                 screenWidth = screenWidth,
                 screenHeight = screenHeight,
                 fallbackPackageName = fallbackPkg,
+                isScrollEvent = isScrollEvent,
+                scrollDeltaX = scrollDeltaX,
+                scrollDeltaY = scrollDeltaY,
             )
         } finally {
             recycleRootIfNeeded(root)

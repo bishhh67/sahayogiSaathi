@@ -240,7 +240,7 @@ object GuideOrchestrator {
                 engineState = decision.updatedState
                 lastExpectedStepId = decision.step.id
                 renderOverlay(ctx, decision.overlayType, decision.targetNode)
-                speakIfNew(decision.step.id, decision.speakText)
+                speakIfNew("${decision.step.id}_${decision.overlayType}", decision.speakText)
 
                 _state.value = _state.value.copy(
                     isRecovering = false,
@@ -461,6 +461,9 @@ object GuideOrchestrator {
             GuideOverlayType.NONE -> OverlayManager.hide()
             GuideOverlayType.SWIPE_UP -> OverlayManager.showSwipeUp(context)
             GuideOverlayType.SCROLL_DOWN -> OverlayManager.showScrollDown(context)
+            GuideOverlayType.SCROLL_UP -> OverlayManager.showScrollUp(context)
+            GuideOverlayType.SWIPE_LEFT -> OverlayManager.showSwipeLeft(context)
+            GuideOverlayType.SWIPE_RIGHT -> OverlayManager.showSwipeRight(context)
             GuideOverlayType.HIGHLIGHT_RECT -> {
                 if (targetNode != null) {
                     OverlayManager.showHighlight(context, targetNode.toRectF())

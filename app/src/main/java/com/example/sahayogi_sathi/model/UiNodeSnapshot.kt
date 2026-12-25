@@ -4,6 +4,19 @@ import android.graphics.RectF
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class ScrollAction {
+    FORWARD,
+    BACKWARD,
+    UP,
+    DOWN,
+    LEFT,
+    RIGHT,
+    PAGE_UP,
+    PAGE_DOWN,
+    PAGE_LEFT,
+    PAGE_RIGHT,
+}
+
 /**
  * Lightweight, flattened representation of a single visible AccessibilityNodeInfo.
  * Matches the Section 5.1 contract for both the local Rule Engine and LLM recovery.
@@ -18,6 +31,7 @@ data class UiNodeSnapshot(
     val bounds: IntArray,
     val scrollable: Boolean = false,
     val viewId: String? = null,
+    val scrollActions: Set<ScrollAction> = emptySet(),
 ) {
     fun toRectF(): RectF = RectF(
         bounds[0].toFloat(),
@@ -52,7 +66,8 @@ data class UiNodeSnapshot(
             editable == other.editable &&
             bounds.contentEquals(other.bounds) &&
             scrollable == other.scrollable &&
-            viewId == other.viewId
+            viewId == other.viewId &&
+            scrollActions == other.scrollActions
     }
 
     override fun hashCode(): Int {
@@ -65,6 +80,7 @@ data class UiNodeSnapshot(
         result = 31 * result + bounds.contentHashCode()
         result = 31 * result + scrollable.hashCode()
         result = 31 * result + (viewId?.hashCode() ?: 0)
+        result = 31 * result + scrollActions.hashCode()
         return result
     }
 }
@@ -78,4 +94,7 @@ data class UiScreenSnapshot(
     val screenHeight: Int,
     val nodes: List<UiNodeSnapshot>,
     val timestampMillis: Long = System.currentTimeMillis(),
+    val isScrollEvent: Boolean = false,
+    val scrollDeltaX: Int = 0,
+    val scrollDeltaY: Int = 0,
 )

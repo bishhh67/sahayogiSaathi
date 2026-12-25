@@ -42,6 +42,21 @@ object OverlayManager {
     fun showScrollDown(context: Context): Boolean =
         show(context, OverlayCommand.ScrollDown)
 
+    fun showScrollUp(context: Context): Boolean =
+        show(context, OverlayCommand.ScrollUp)
+
+    fun showSwipeLeft(context: Context): Boolean =
+        show(context, OverlayCommand.SwipeLeft)
+
+    fun showSwipeRight(context: Context): Boolean =
+        show(context, OverlayCommand.SwipeRight)
+
+    fun showBackGesture(context: Context): Boolean =
+        show(context, OverlayCommand.BackGesture)
+
+    fun showBackButtonHint(context: Context): Boolean =
+        show(context, OverlayCommand.BackButtonHint)
+
     fun show(context: Context, command: OverlayCommand): Boolean {
         if (command is OverlayCommand.None) {
             hide()

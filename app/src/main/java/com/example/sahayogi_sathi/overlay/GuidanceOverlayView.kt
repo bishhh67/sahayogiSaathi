@@ -31,9 +31,15 @@ sealed interface OverlayCommand {
     data object SwipeUp : OverlayCommand
 
     /**
-     * Shows an animated downward scroll gesture hint near the center of the screen.
+     * Shows the finger motion that scrolls a vertical list downward.
      */
     data object ScrollDown : OverlayCommand
+
+    data object ScrollUp : OverlayCommand
+    data object SwipeLeft : OverlayCommand
+    data object SwipeRight : OverlayCommand
+    data object BackGesture : OverlayCommand
+    data object BackButtonHint : OverlayCommand
 }
 
 /**
@@ -153,7 +159,12 @@ class GuidanceOverlayView(context: Context) : View(context) {
                 }
             }
             is OverlayCommand.SwipeUp,
-            is OverlayCommand.ScrollDown -> {
+            is OverlayCommand.ScrollDown,
+            is OverlayCommand.ScrollUp,
+            is OverlayCommand.SwipeLeft,
+            is OverlayCommand.SwipeRight,
+            is OverlayCommand.BackGesture,
+            is OverlayCommand.BackButtonHint -> {
                 gestureAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                     duration = 1450L
                     repeatCount = ValueAnimator.INFINITE
@@ -183,8 +194,36 @@ class GuidanceOverlayView(context: Context) : View(context) {
         when (val cmd = command) {
             is OverlayCommand.None -> Unit
             is OverlayCommand.HighlightRect -> drawHighlightRect(canvas, cmd)
-            is OverlayCommand.SwipeUp -> drawVerticalGesture(canvas, upward = true)
-            is OverlayCommand.ScrollDown -> drawVerticalGesture(canvas, upward = false)
+            is OverlayCommand.SwipeUp,
+            is OverlayCommand.ScrollDown -> drawVerticalGesture(canvas, upward = true)
+            is OverlayCommand.ScrollUp -> drawVerticalGesture(canvas, upward = false)
+            is OverlayCommand.SwipeLeft -> drawHorizontalGesture(canvas, leftward = true)
+            is OverlayCommand.SwipeRight -> drawHorizontalGesture(canvas, leftward = false)
+            is OverlayCommand.BackGesture -> drawGesture(
+                canvas = canvas,
+                startX = width * 0.02f,
+                startY = height * 0.5f,
+                endX = width * 0.48f,
+                endY = height * 0.5f,
+                directionX = 1f,
+                directionY = 0f,
+            )
+            is OverlayCommand.BackButtonHint -> {
+                val navigationInset = rootWindowInsets
+                    ?.getInsets(android.view.WindowInsets.Type.navigationBars())
+                    ?.bottom
+                    ?.toFloat()
+                    ?: 0f
+                drawGesture(
+                    canvas = canvas,
+                    startX = width / 2f,
+                    startY = (height - navigationInset - 64f * density).coerceAtLeast(height * 0.72f),
+                    endX = width / 2f,
+                    endY = (height - navigationInset - 8f * density).coerceAtLeast(height * 0.84f),
+                    directionX = 0f,
+                    directionY = 1f,
+                )
+            }
         }
     }
 
@@ -237,20 +276,42 @@ class GuidanceOverlayView(context: Context) : View(context) {
     }
 
     private fun drawVerticalGesture(canvas: Canvas, upward: Boolean) {
-        val centerX = width / 2f
-        val startY: Float
-        val endY: Float
+        val startY = if (upward) height * 0.84f else height * 0.36f
+        val endY = if (upward) height * 0.44f else height * 0.68f
+        drawGesture(
+            canvas = canvas,
+            startX = width / 2f,
+            startY = startY,
+            endX = width / 2f,
+            endY = endY,
+            directionX = 0f,
+            directionY = if (upward) -1f else 1f,
+        )
+    }
 
-        if (upward) {
-            startY = height * 0.84f
-            endY = height * 0.44f
-        } else {
-            // Scroll down means finger moves upward on screen, or arrow clearly shows swipe up to view lower items.
-            // Here we animate downward arrow guidance to match "Scroll down a little more" visually.
-            startY = height * 0.36f
-            endY = height * 0.68f
-        }
+    private fun drawHorizontalGesture(canvas: Canvas, leftward: Boolean) {
+        drawGesture(
+            canvas = canvas,
+            startX = width * if (leftward) 0.84f else 0.16f,
+            startY = height / 2f,
+            endX = width * if (leftward) 0.16f else 0.84f,
+            endY = height / 2f,
+            directionX = if (leftward) -1f else 1f,
+            directionY = 0f,
+        )
+    }
 
+    private fun drawGesture(
+        canvas: Canvas,
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        directionX: Float,
+        directionY: Float,
+    ) {
+        val moveX: Float
+        val moveY: Float
         // Map linear 0..1 to smooth movement with a brief fade out at the end
         val moveFraction = (gestureProgress / 0.78f).coerceIn(0f, 1f)
         val eased = AccelerateDecelerateInterpolator().getInterpolation(moveFraction)
@@ -261,26 +322,35 @@ class GuidanceOverlayView(context: Context) : View(context) {
         }
         val alphaInt = (fadeAlpha * 255).toInt().coerceIn(0, 255)
 
-        val currentY = startY + (endY - startY) * eased
+        moveX = startX + (endX - startX) * eased
+        moveY = startY + (endY - startY) * eased
 
         // Glowing motion trail
         trailPaint.shader = LinearGradient(
-            centerX, startY,
-            centerX, currentY,
+            startX, startY,
+            moveX, moveY,
             Color.argb(0, 255, 193, 7),
             Color.argb(alphaInt, 255, 109, 0),
             Shader.TileMode.CLAMP,
         )
-        canvas.drawLine(centerX, startY, centerX, currentY, trailPaint)
+        canvas.drawLine(startX, startY, moveX, moveY, trailPaint)
 
-        // Directional double chevron at the leading tip
-        val chevronSize = min(width * 0.085f, 34f * density)
-        val dir = if (upward) 1f else -1f
+        val chevronSize = min(min(width, height) * 0.085f, 34f * density)
+        val baseX = moveX - directionX * chevronSize
+        val baseY = moveY - directionY * chevronSize
+        val perpendicularX = -directionY
+        val perpendicularY = directionX
 
         arrowPath.reset()
-        arrowPath.moveTo(centerX - chevronSize, currentY + dir * chevronSize * 0.7f)
-        arrowPath.lineTo(centerX, currentY - dir * chevronSize * 0.2f)
-        arrowPath.lineTo(centerX + chevronSize, currentY + dir * chevronSize * 0.7f)
+        arrowPath.moveTo(
+            baseX + perpendicularX * chevronSize * 0.7f,
+            baseY + perpendicularY * chevronSize * 0.7f,
+        )
+        arrowPath.lineTo(moveX, moveY)
+        arrowPath.lineTo(
+            baseX - perpendicularX * chevronSize * 0.7f,
+            baseY - perpendicularY * chevronSize * 0.7f,
+        )
 
         arrowOutlinePaint.alpha = (alphaInt * 0.75f).toInt()
         arrowPaint.alpha = alphaInt
@@ -291,8 +361,8 @@ class GuidanceOverlayView(context: Context) : View(context) {
         val dotRadius = 20f * density + (6f * density * kotlin.math.sin(moveFraction * Math.PI).toFloat())
         touchDotPaint.alpha = (alphaInt * 0.9f).toInt()
         touchDotBorderPaint.alpha = alphaInt
-        canvas.drawCircle(centerX, currentY, dotRadius, touchDotPaint)
-        canvas.drawCircle(centerX, currentY, dotRadius, touchDotBorderPaint)
+        canvas.drawCircle(moveX, moveY, dotRadius, touchDotPaint)
+        canvas.drawCircle(moveX, moveY, dotRadius, touchDotBorderPaint)
     }
 
     companion object {

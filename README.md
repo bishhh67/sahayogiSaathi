@@ -11,7 +11,7 @@ Goal: *"I want to call my grandson Kevin on WhatsApp."*
 | Step | Screen | What the app does and says |
 | :--- | :--- | :--- |
 | 1 | Home | Swipe-up animation: *"Swipe up from the bottom of the screen to open your apps."* |
-| 2 | App drawer, WhatsApp not visible | Scroll-down animation: *"Scroll down a little more to find WhatsApp."* |
+| 2 | App drawer or home-screen pages, WhatsApp not visible | The app checks scroll actions and visible labels, then shows the appropriate swipe direction to find WhatsApp. |
 | 3 | App drawer, WhatsApp visible | Blinks the icon: *"Tap the green WhatsApp icon that is blinking."* |
 | 4a | Chats, Kevin visible | Highlights the row: *"Tap on Kevin's name at the top of the list."* |
 | 4b | Chats, Kevin not visible | *"Kevin isn't at the top, so I'll type his name in the search bar for you."* Autofills, then: *"Great! Now tap on Kevin's name."* |

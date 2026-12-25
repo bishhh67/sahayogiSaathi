@@ -15,7 +15,7 @@
       "expectedScreen": "APP_DRAWER",
       "overlayType": "SCROLL_DOWN",
       "actionType": "WAIT_FOR_USER",
-      "instructionText": "Scroll down a little more to find WhatsApp."
+      "instructionText": "Swipe up on the app list to scroll down toward WhatsApp."
     },
     {
       "id": "drawer_tap_whatsapp",

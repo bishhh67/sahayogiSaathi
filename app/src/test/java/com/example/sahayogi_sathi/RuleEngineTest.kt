@@ -5,6 +5,7 @@ import com.example.sahayogi_sathi.engine.RuleEngine
 import com.example.sahayogi_sathi.engine.RuleEngineState
 import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.GuideStep
+import com.example.sahayogi_sathi.model.ScrollAction
 import com.example.sahayogi_sathi.model.StepActionType
 import com.example.sahayogi_sathi.model.TargetMatcher
 import com.example.sahayogi_sathi.model.TaskFlow
@@ -146,6 +147,244 @@ class RuleEngineTest {
     }
 
     @Test
+    fun alphabeticalVerticalDrawer_swipesUpWhenWhatsAppFollowsVisibleNames() {
+        val snapshot = launcherSnapshot(
+            nodes = listOf(
+                node(1, "Search apps", "", true, true, intArrayOf(0, 0, 800, 100)),
+                scrollContainer(2, ScrollAction.UP, ScrollAction.DOWN, ScrollAction.FORWARD, ScrollAction.BACKWARD),
+                node(3, "Calculator", "", true, false, intArrayOf(0, 120, 200, 260)),
+                node(4, "Camera", "", true, false, intArrayOf(200, 120, 400, 260)),
+                node(5, "Clock", "", true, false, intArrayOf(400, 120, 600, 260)),
+                node(6, "Contacts", "", true, false, intArrayOf(600, 120, 800, 260)),
+            ),
+        )
+
+        val decision = RuleEngine.evaluate(snapshot, flow, contact, launchers, RuleEngineState())
+
+        assertTrue(decision is RuleDecision.ShowGuide)
+        decision as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SCROLL_DOWN, decision.overlayType)
+        assertTrue(decision.speakText.contains("Swipe up"))
+    }
+
+    @Test
+    fun alphabeticalVerticalDrawer_swipesDownWhenWhatsAppPrecedesVisibleNames() {
+        val snapshot = launcherSnapshot(
+            nodes = listOf(
+                node(1, "Search apps", "", true, true, intArrayOf(0, 0, 800, 100)),
+                scrollContainer(2, ScrollAction.UP, ScrollAction.DOWN, ScrollAction.FORWARD, ScrollAction.BACKWARD),
+                node(3, "Xender", "", true, false, intArrayOf(0, 120, 200, 260)),
+                node(4, "YouTube", "", true, false, intArrayOf(200, 120, 400, 260)),
+                node(5, "Zoom", "", true, false, intArrayOf(400, 120, 600, 260)),
+                node(6, "Zoomer", "", true, false, intArrayOf(600, 120, 800, 260)),
+            ),
+        )
+
+        val decision = RuleEngine.evaluate(snapshot, flow, contact, launchers, RuleEngineState())
+
+        assertTrue(decision is RuleDecision.ShowGuide)
+        decision as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SCROLL_UP, decision.overlayType)
+        assertTrue(decision.speakText.contains("Swipe down"))
+    }
+
+    @Test
+    fun appDrawerSearch_prefersVerticalScrollingOverPageActions() {
+        val snapshot = launcherSnapshot(
+            nodes = listOf(
+                node(1, "Search apps", "", true, true, intArrayOf(0, 0, 800, 100)),
+                scrollContainer(
+                    2,
+                    ScrollAction.UP,
+                    ScrollAction.DOWN,
+                    ScrollAction.PAGE_LEFT,
+                    ScrollAction.PAGE_RIGHT,
+                ),
+                node(3, "Calculator", "", true, false, intArrayOf(0, 120, 200, 260)),
+                node(4, "Camera", "", true, false, intArrayOf(200, 120, 400, 260)),
+                node(5, "Clock", "", true, false, intArrayOf(400, 120, 600, 260)),
+                node(6, "Contacts", "", true, false, intArrayOf(600, 120, 800, 260)),
+            ),
+        )
+
+        val decision = RuleEngine.evaluate(snapshot, flow, contact, launchers, RuleEngineState())
+
+        assertTrue(decision is RuleDecision.ShowGuide)
+        decision as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SCROLL_DOWN, decision.overlayType)
+    }
+
+    @Test
+    fun verticalDrawer_reversesAtEndAndKeepsReverseDirection() {
+        val initialNodes = listOf(
+            node(1, "Search apps", "", true, true, intArrayOf(0, 0, 800, 100)),
+            scrollContainer(2, ScrollAction.UP, ScrollAction.DOWN),
+            node(3, "Calculator", "", true, false, intArrayOf(0, 120, 200, 260)),
+            node(4, "Camera", "", true, false, intArrayOf(200, 120, 400, 260)),
+            node(5, "Clock", "", true, false, intArrayOf(400, 120, 600, 260)),
+            node(6, "Contacts", "", true, false, intArrayOf(600, 120, 800, 260)),
+        )
+        val initial = RuleEngine.evaluate(
+            launcherSnapshot(initialNodes),
+            flow,
+            contact,
+            launchers,
+            RuleEngineState(),
+        ) as RuleDecision.ShowGuide
+        val atEnd = RuleEngine.evaluate(
+            launcherSnapshot(initialNodes, isScrollEvent = true),
+            flow,
+            contact,
+            launchers,
+            initial.updatedState,
+        ) as RuleDecision.ShowGuide
+
+        assertEquals(GuideOverlayType.SCROLL_UP, atEnd.overlayType)
+
+        val movedDown = launcherSnapshot(
+            nodes = initialNodes.map { node ->
+                if (node.id in 3..6) {
+                    node.copy(bounds = node.bounds.copyOf().apply {
+                        this[1] += 40
+                        this[3] += 40
+                    })
+                } else {
+                    node
+                }
+            },
+            isScrollEvent = true,
+        )
+        val afterReverseMove = RuleEngine.evaluate(
+            movedDown,
+            flow,
+            contact,
+            launchers,
+            atEnd.updatedState,
+        ) as RuleDecision.ShowGuide
+
+        assertEquals(GuideOverlayType.SCROLL_UP, afterReverseMove.overlayType)
+        assertTrue(afterReverseMove.speakText.contains("Swipe down"))
+
+        val secondEnd = RuleEngine.evaluate(
+            movedDown.copy(isScrollEvent = true),
+            flow,
+            contact,
+            launchers,
+            afterReverseMove.updatedState,
+        )
+        assertTrue(secondEnd is RuleDecision.Waiting)
+    }
+
+    @Test
+    fun observedHorizontalScroll_returnsFromDrawerToHomePaging() {
+        val snapshot = launcherSnapshot(
+            nodes = listOf(
+                node(1, "Camera", "", true, false, intArrayOf(0, 200, 200, 360)),
+                node(2, "Photos", "", true, false, intArrayOf(220, 200, 420, 360)),
+            ),
+            isScrollEvent = true,
+            scrollDeltaX = 24,
+        )
+
+        val decision = RuleEngine.evaluate(
+            snapshot,
+            flow,
+            contact,
+            launchers,
+            RuleEngineState(sawAppDrawer = true),
+        )
+
+        assertTrue(decision is RuleDecision.ShowGuide)
+        decision as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SWIPE_LEFT, decision.overlayType)
+        assertFalse(decision.updatedState.sawAppDrawer)
+    }
+
+    @Test
+    fun horizontalHomePages_useSwipeLeftAndReverseAtEnd() {
+        val nodes = listOf(
+            scrollContainer(1, ScrollAction.PAGE_LEFT, ScrollAction.PAGE_RIGHT),
+            node(2, "Weather", "", true, false, intArrayOf(0, 200, 200, 360)),
+            node(3, "Camera", "", true, false, intArrayOf(220, 200, 420, 360)),
+        )
+        val first = RuleEngine.evaluate(
+            launcherSnapshot(nodes),
+            flow,
+            contact,
+            launchers,
+            RuleEngineState(),
+        )
+        assertTrue(first is RuleDecision.ShowGuide)
+        first as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SWIPE_LEFT, first.overlayType)
+
+        val atEnd = RuleEngine.evaluate(
+            launcherSnapshot(nodes, isScrollEvent = true),
+            flow,
+            contact,
+            launchers,
+            first.updatedState,
+        )
+
+        assertTrue(atEnd is RuleDecision.ShowGuide)
+        atEnd as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SWIPE_RIGHT, atEnd.overlayType)
+    }
+
+    @Test
+    fun horizontalHomePages_correctDirectionFromObservedMovement() {
+        val firstNodes = listOf(
+            scrollContainer(1, ScrollAction.PAGE_LEFT, ScrollAction.PAGE_RIGHT),
+            node(2, "Weather", "", true, false, intArrayOf(300, 200, 500, 360)),
+            node(3, "Camera", "", true, false, intArrayOf(520, 200, 720, 360)),
+        )
+        val first = RuleEngine.evaluate(
+            launcherSnapshot(firstNodes),
+            flow,
+            contact,
+            launchers,
+            RuleEngineState(),
+        ) as RuleDecision.ShowGuide
+
+        val movedRight = launcherSnapshot(
+            nodes = listOf(
+                scrollContainer(1, ScrollAction.PAGE_LEFT, ScrollAction.PAGE_RIGHT),
+                node(2, "Weather", "", true, false, intArrayOf(340, 200, 540, 360)),
+                node(3, "Camera", "", true, false, intArrayOf(560, 200, 760, 360)),
+            ),
+            isScrollEvent = true,
+        )
+        val decision = RuleEngine.evaluate(movedRight, flow, contact, launchers, first.updatedState)
+
+        assertTrue(decision is RuleDecision.ShowGuide)
+        decision as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SWIPE_RIGHT, decision.overlayType)
+        assertTrue(decision.speakText.contains("Swipe right"))
+    }
+
+    @Test
+    fun noDrawerHomePageAfterOpenDrawerAttempt_usesHorizontalPaging() {
+        val snapshot = launcherSnapshot(
+            nodes = listOf(
+                node(1, "Camera", "", true, false, intArrayOf(0, 200, 200, 360)),
+                node(2, "Photos", "", true, false, intArrayOf(220, 200, 420, 360)),
+            ),
+        )
+
+        val decision = RuleEngine.evaluate(
+            snapshot,
+            flow,
+            contact,
+            launchers,
+            RuleEngineState(homeSwipeAttempted = true),
+        )
+
+        assertTrue(decision is RuleDecision.ShowGuide)
+        decision as RuleDecision.ShowGuide
+        assertEquals(GuideOverlayType.SWIPE_LEFT, decision.overlayType)
+    }
+
+    @Test
     fun step3_appDrawerWithWhatsApp_highlightsIcon() {
         val snapshot = UiScreenSnapshot(
             packageName = "com.mi.android.globallauncher",
@@ -262,6 +501,8 @@ class RuleEngineTest {
         editable: Boolean,
         bounds: IntArray,
         viewId: String? = null,
+        scrollable: Boolean = false,
+        scrollActions: Set<ScrollAction> = emptySet(),
     ) = UiNodeSnapshot(
         id = id,
         text = text,
@@ -270,6 +511,34 @@ class RuleEngineTest {
         clickable = clickable,
         editable = editable,
         bounds = bounds,
+        scrollable = scrollable,
         viewId = viewId,
+        scrollActions = scrollActions,
+    )
+
+    private fun scrollContainer(id: Int, vararg actions: ScrollAction) = node(
+        id = id,
+        text = "",
+        desc = "",
+        clickable = false,
+        editable = false,
+        bounds = intArrayOf(0, 100, 1080, 2200),
+        scrollable = true,
+        scrollActions = actions.toSet(),
+    )
+
+    private fun launcherSnapshot(
+        nodes: List<UiNodeSnapshot>,
+        isScrollEvent: Boolean = false,
+        scrollDeltaX: Int = 0,
+        scrollDeltaY: Int = 0,
+    ) = UiScreenSnapshot(
+        packageName = "com.mi.android.globallauncher",
+        screenWidth = 1080,
+        screenHeight = 2340,
+        nodes = nodes,
+        isScrollEvent = isScrollEvent,
+        scrollDeltaX = scrollDeltaX,
+        scrollDeltaY = scrollDeltaY,
     )
 }
