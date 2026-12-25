@@ -263,7 +263,7 @@ object RuleEngine {
             return RuleDecision.Waiting(
                 statusMessage = "No WhatsApp chat found for \"$contactName\".",
                 speakText = "I could not find $contactName in WhatsApp. Please check the spelling.",
-                updatedState = state,
+                updatedState = state.copy(searchAutofillAttempted = false),
             )
         }
 
@@ -285,7 +285,7 @@ object RuleEngine {
             if (searchActive) {
                 return RuleDecision.Waiting(
                     statusMessage = "Waiting for $contactName in filtered search results…",
-                    updatedState = state,
+                    updatedState = state.copy(searchAutofillAttempted = false),
                 )
             }
             // Autofill was already attempted once and search isn't filled yet -> keep highlight gently
@@ -301,7 +301,11 @@ object RuleEngine {
 
         return RuleDecision.Waiting(
             statusMessage = "Looking for $contactName or the search bar in WhatsApp…",
-            updatedState = state,
+            updatedState = if (searchActive) {
+                state.copy(searchAutofillAttempted = false)
+            } else {
+                state
+            },
         )
     }
 

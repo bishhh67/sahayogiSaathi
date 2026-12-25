@@ -20,7 +20,7 @@ Goal: *"I want to call my grandson Kevin on WhatsApp."*
 | 2 | App drawer or home-screen pages, WhatsApp not visible | The app checks scroll actions and visible labels, then shows the appropriate swipe direction to find WhatsApp. |
 | 3 | App drawer, WhatsApp visible | Blinks the icon: *"Tap the green WhatsApp icon that is blinking."* |
 | 4a | Chats, Kevin visible | Highlights the row: *"Tap on Kevin's name at the top of the list."* |
-| 4b | Chats, Kevin not visible | *"Kevin isn't at the top, so I'll type his name in the search bar for you."* Autofills, then: *"Great! Now tap on Kevin's name."* |
+| 4b | Chats, Kevin not visible | *"Kevin isn't at the top, so I'll type his name in the search bar for you."* Re-finds and clears the live search field, tries `ACTION_SET_TEXT`, then verified clipboard paste if needed; asks for manual typing only when filling cannot be verified. On success: *"Great! Now tap on Kevin's name."* |
 | 5 | Kevin's chat | Highlights video call: *"Now tap the video call button at the top right to call Kevin."* |
 
 ### Deviation recovery
@@ -86,7 +86,7 @@ The LLM must reply with strict JSON:
 - Overlays use `TYPE_ACCESSIBILITY_OVERLAY` (preferred) or `TYPE_APPLICATION_OVERLAY`, with `FLAG_NOT_FOCUSABLE`, `FLAG_NOT_TOUCHABLE`, `FLAG_LAYOUT_IN_SCREEN` and `PixelFormat.TRANSLUCENT`.
 - Declare `<queries>` for WhatsApp and Facebook.
 - Detect and re-check navigation mode at runtime; use the system Back bounds when accessible and gesture guidance for gesture navigation.
-- Autofill: click the search icon if needed, wait for the field, use `ACTION_SET_TEXT`, fall back to clipboard paste.
+- Autofill: re-find the live search field on every attempt, clear existing text, try `ACTION_SET_TEXT`, then select-all plus clipboard `ACTION_PASTE`; verify the exact query before continuing.
 - Speech rate is `0.85f` for clarity.
 
 ## Setup

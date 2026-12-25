@@ -462,6 +462,57 @@ class RuleEngineTest {
     }
 
     @Test
+    fun autofillCanRetryAfterAnActiveSearchIsClosedWithoutFindingContact() {
+        val activeSearch = UiScreenSnapshot(
+            packageName = "com.whatsapp",
+            screenWidth = 1080,
+            screenHeight = 2340,
+            nodes = listOf(
+                node(
+                    1,
+                    "Kevin",
+                    "Search",
+                    clickable = true,
+                    editable = true,
+                    bounds = intArrayOf(40, 220, 1040, 340),
+                    viewId = "com.whatsapp:id/search_input",
+                ),
+            ),
+        )
+        val waiting = RuleEngine.evaluate(
+            activeSearch,
+            flow,
+            contact,
+            launchers,
+            RuleEngineState(searchAutofillAttempted = true),
+        )
+
+        assertTrue(waiting is RuleDecision.Waiting)
+        val waitingState = (waiting as RuleDecision.Waiting).updatedState
+        assertFalse(waitingState.searchAutofillAttempted)
+
+        val reopenedChats = UiScreenSnapshot(
+            packageName = "com.whatsapp",
+            screenWidth = 1080,
+            screenHeight = 2340,
+            nodes = listOf(
+                node(1, "Ask Meta AI or Search", "Search", true, false, intArrayOf(40, 220, 1040, 340), viewId = "com.whatsapp:id/my_search_bar"),
+                node(2, "Mom", "", true, false, intArrayOf(180, 420, 960, 540)),
+            ),
+        )
+        val retried = RuleEngine.evaluate(
+            reopenedChats,
+            flow,
+            contact,
+            launchers,
+            waitingState,
+        )
+
+        assertTrue(retried is RuleDecision.ShowGuide)
+        assertTrue((retried as RuleDecision.ShowGuide).shouldAutofill)
+    }
+
+    @Test
     fun step5_whatsAppChatScreen_highlightsVideoCallAndCompletes() {
         val chatSnapshot = UiScreenSnapshot(
             packageName = "com.whatsapp",
