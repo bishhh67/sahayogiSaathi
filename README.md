@@ -2,7 +2,7 @@
 
 **Sahayogi Sathi** is a **learn-by-doing** Android assistant that guides users through smartphone tasks with spoken instructions, accessibility-based screen reading, and visual overlays. The Home screen provides voice goal input, an editable contact field, quick-pick contacts, and a setup status card; Settings provides a permission checklist.
 
-The guidance flow reads the visible UI hierarchy, speaks calm step-by-step instructions in English, highlights relevant controls, and follows a deterministic local rule engine. An LLM is used only for deviation recovery. If no API key is configured or a request fails, the app uses local fallback guidance.
+The guidance flow reads the visible UI hierarchy, speaks calm step-by-step instructions in English, highlights relevant controls, and follows a deterministic local rule engine. An LLM is used for deviation recovery and, only when local speech/contact matching or a confirmation is unclear, to correct speech-recognition alternatives. Speech correction sends only the recognized text alternatives; contacts, phone numbers, recent picks, and saved relation names stay on the device. Requests time out after about three seconds and fall back to local behavior. If no API key is configured or a request fails, the app continues with local fallback guidance.
 
 ## On-device contact matching
 
@@ -117,7 +117,7 @@ app/src/main/java/com/example/sahayogi_sathi/
 - Keep it minimal. No new layers or dependencies without a clear need.
 - Read element positions from the node tree; never hardcode in-app coordinates.
 - Highlight overlays stay non-touchable and non-focusable. A Stop control uses its own small window.
-- Call the LLM only on deviation.
+- Call the LLM only on deviation recovery or uncertain speech correction.
 - UI strings go in `strings.xml`.
 
 ## UI rules

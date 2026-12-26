@@ -11,11 +11,16 @@ import com.example.sahayogi_sathi.model.RecoveryAction
 import com.example.sahayogi_sathi.model.RecoveryActionParser
 import com.example.sahayogi_sathi.model.RecoveryStatus
 import com.example.sahayogi_sathi.voice.ParsedVoiceIntent
+import com.example.sahayogi_sathi.voice.CorrectedSpeechIntent
+import com.example.sahayogi_sathi.voice.SpeechCorrection
+import com.example.sahayogi_sathi.voice.SpeechCorrectionClient
 import com.example.sahayogi_sathi.voice.VoiceIntentType
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -73,7 +78,7 @@ private class LlmHttpException(
  */
 class LlmRecoveryClient(
     private val config: LlmConfig = LlmConfig(),
-) {
+) : SpeechCorrectionClient {
     suspend fun requestRecovery(
         goal: String,
         deviation: DeviationEvent,
@@ -188,7 +193,57 @@ class LlmRecoveryClient(
         }
     }
 
-    private fun callGemini(prompt: RecoveryPrompt): String {
+    override suspend fun correct(alternatives: List<String>): SpeechCorrection? =
+        withContext(Dispatchers.IO) {
+            if (!config.isConfigured || alternatives.isEmpty()) return@withContext null
+
+            val startedAtMs = System.nanoTime() / 1_000_000L
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    TAG,
+                    "speech_correction_start_elapsed_ms=$startedAtMs " +
+                        "provider=${config.provider} model=${config.model} configured=${config.isConfigured}",
+                )
+            }
+            try {
+
+                val prompt = RecoveryPrompt(
+                    systemPrompt = SPEECH_CORRECTION_SYSTEM_PROMPT,
+                    userPrompt = buildSpeechCorrectionUserPayload(alternatives),
+                )
+                val rawResponse = when (config.provider) {
+                    LlmProvider.GEMINI -> callGemini(prompt, SPEECH_CORRECTION_TIMEOUT_MS)
+                    LlmProvider.OPENAI_COMPATIBLE ->
+                        callOpenAiCompatible(prompt, SPEECH_CORRECTION_TIMEOUT_MS)
+                }
+                parseSpeechCorrectionJson(rawResponse).also { parsed ->
+                    if (parsed == null) {
+                        Log.w(TAG, "Speech correction returned invalid JSON")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LlmHttpException) {
+                val safeBody = sanitizeSecrets(e.responseBody, config.apiKey)
+                Log.e(TAG, "Speech correction HTTP error: status=${e.statusCode} body=$safeBody")
+                null
+            } catch (e: Exception) {
+                val safeMessage = sanitizeSecrets(e.message.orEmpty(), config.apiKey)
+                Log.e(TAG, "Speech correction failed (${e.javaClass.simpleName}): $safeMessage")
+                null
+            } finally {
+                if (BuildConfig.DEBUG) {
+                    val endedAtMs = System.nanoTime() / 1_000_000L
+                    Log.d(
+                        TAG,
+                        "speech_correction_end_elapsed_ms=$endedAtMs " +
+                            "duration_ms=${endedAtMs - startedAtMs} provider=${config.provider}",
+                    )
+                }
+            }
+        }
+
+    private fun callGemini(prompt: RecoveryPrompt, totalTimeoutMs: Int? = null): String {
         val endpoint = config.baseUrl.ifBlank {
             "https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent"
         }
@@ -217,11 +272,12 @@ class LlmRecoveryClient(
             endpoint = endpoint,
             payload = body.toString(),
             headers = mapOf("x-goog-api-key" to config.apiKey),
+            totalTimeoutMs = totalTimeoutMs,
         )
         return extractGeminiText(responseJson)
     }
 
-    private fun callOpenAiCompatible(prompt: RecoveryPrompt): String {
+    private fun callOpenAiCompatible(prompt: RecoveryPrompt, totalTimeoutMs: Int? = null): String {
         val endpoint = config.baseUrl.ifBlank {
             "https://api.openai.com/v1/chat/completions"
         }
@@ -245,6 +301,7 @@ class LlmRecoveryClient(
             endpoint = endpoint,
             payload = body.toString(),
             headers = mapOf("Authorization" to "Bearer ${config.apiKey}"),
+            totalTimeoutMs = totalTimeoutMs,
         )
         val root = JSONObject(responseJson)
         return root.getJSONArray("choices")
@@ -257,11 +314,13 @@ class LlmRecoveryClient(
         endpoint: String,
         payload: String,
         headers: Map<String, String>,
+        totalTimeoutMs: Int? = null,
     ): String {
+        val deadlineMs = totalTimeoutMs?.let { SystemClock.elapsedRealtime() + it }
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
+            connectTimeout = totalTimeoutMs ?: CONNECT_TIMEOUT_MS
+            readTimeout = totalTimeoutMs ?: READ_TIMEOUT_MS
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
@@ -273,6 +332,11 @@ class LlmRecoveryClient(
                 writer.flush()
             }
 
+            if (deadlineMs != null) {
+                val remainingMs = (deadlineMs - SystemClock.elapsedRealtime()).toInt()
+                if (remainingMs <= 0) throw SocketTimeoutException("Speech correction timed out")
+                connection.readTimeout = remainingMs
+            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val bodyText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
@@ -329,6 +393,21 @@ class LlmRecoveryClient(
         private const val READ_TIMEOUT_MS = 12_000
         internal const val LOCAL_FALLBACK_SOURCE = "Local guidance"
         private val QUERY_KEY_PATTERN = Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE)
+        private const val SPEECH_CORRECTION_TIMEOUT_MS = 3_000
+
+        private val SPEECH_CORRECTION_SYSTEM_PROMPT = """
+            Correct speech-to-text for a Nepali/English voice assistant. The user JSON contains
+            only Android speech-recognition alternatives. Do not assume access to contacts,
+            phone numbers, or recent selections. Return ONLY strict JSON with exactly these keys:
+            {"intent":"CALL|YES|NO|CANCEL|UNKNOWN","corrected_name_guesses":["name"],"confidence":0.0}
+            Use an empty array when there is no person's name. Correct phonetic and Romanized
+            Nepali names, and remove filler such as "call my grandson", "on WhatsApp", "lai",
+            "garna", and wake words. For example, "call my grandson Keven on WhatsApp" becomes
+            intent CALL and corrected_name_guesses ["Kevin"]. Do not invent a name. YES means an
+            unambiguous affirmative; NO and CANCEL are both negative; otherwise use UNKNOWN.
+            Confidence must be a number from 0 to 1. No markdown or additional keys.
+        """.trimIndent()
+
         private val VOICE_INTENT_SYSTEM_PROMPT = """
             You are Sahayogi Sathi, a Nepali voice assistant for elderly Android users.
             Input JSON contains a speech transcript from Android STT in Devanagari Nepali, Romanized Nepali,
@@ -404,6 +483,47 @@ class LlmRecoveryClient(
             }
             null
         }
+
+        internal fun buildSpeechCorrectionUserPayload(alternatives: List<String>): String =
+            JSONObject().put("alternatives", JSONArray(alternatives)).toString()
+
+        internal fun parseSpeechCorrectionJson(rawText: String): SpeechCorrection? {
+            return try {
+                val obj = JSONObject(rawText)
+                if (obj.length() != 3 ||
+                    !obj.has("intent") ||
+                    !obj.has("corrected_name_guesses") ||
+                    !obj.has("confidence")
+                ) {
+                    return null
+                }
+
+                val intentText = obj.opt("intent") as? String ?: return null
+                val intent = CorrectedSpeechIntent.entries.firstOrNull {
+                    it.name == intentText.trim().uppercase()
+                } ?: return null
+
+                val guessArray = obj.optJSONArray("corrected_name_guesses") ?: return null
+                if (guessArray.length() > MAX_CORRECTED_NAME_GUESSES) return null
+                val guesses = buildList {
+                    for (index in 0 until guessArray.length()) {
+                        val guess = guessArray.opt(index) as? String ?: return null
+                        if (guess.isBlank()) return null
+                        add(guess.trim())
+                    }
+                }
+
+                val confidenceNumber = obj.opt("confidence") as? Number ?: return null
+                val confidence = confidenceNumber.toFloat()
+                if (!confidence.isFinite() || confidence !in 0f..1f) return null
+
+                SpeechCorrection(intent, guesses, confidence)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private const val MAX_CORRECTED_NAME_GUESSES = 5
 
         internal fun extractGeminiText(responseJson: String): String {
             val root = JSONObject(responseJson)

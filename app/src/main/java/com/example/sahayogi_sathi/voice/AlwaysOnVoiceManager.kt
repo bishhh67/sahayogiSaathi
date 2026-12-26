@@ -22,6 +22,7 @@ enum class AlwaysOnVoiceState {
     IDLE_LISTENING,
     COMMAND_CAPTURE,
     CONFIRMING,
+    CHECKING,
     GUIDING,
     PAUSED,
 }
@@ -210,7 +211,8 @@ class AlwaysOnVoiceManager(
             !isPausedForExternalStt &&
             !isTtsSpeaking &&
             isScreenOn &&
-            _state.value != AlwaysOnVoiceState.PAUSED
+            _state.value != AlwaysOnVoiceState.PAUSED &&
+            _state.value != AlwaysOnVoiceState.CHECKING
 
     private fun scheduleRestart(delayMs: Long) {
         mainHandler.removeCallbacks(restartRunnable)
@@ -396,6 +398,7 @@ class AlwaysOnVoiceManager(
             isTtsSpeaking -> VoiceBubbleState.SPEAKING
             _state.value == AlwaysOnVoiceState.COMMAND_CAPTURE ||
                 _state.value == AlwaysOnVoiceState.CONFIRMING -> VoiceBubbleState.ACTIVE_HEARING
+            _state.value == AlwaysOnVoiceState.CHECKING -> VoiceBubbleState.CHECKING
             else -> VoiceBubbleState.IDLE_LISTENING
         }
         onBubbleStateChanged(bubbleState)

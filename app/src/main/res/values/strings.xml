@@ -90,6 +90,7 @@
     <string name="voice_notification_idle">Listening for “Babu” or “Sathi”</string>
     <string name="voice_notification_active">Listening for your request…</string>
     <string name="voice_notification_confirming">Waiting for “Ho” or “Hoina”</string>
+    <string name="voice_notification_checking">Checking…</string>
     <string name="voice_notification_guiding">Guiding you — say “Rok” to stop</string>
     <string name="voice_notification_muted">Voice listener is paused</string>
     <string name="voice_notification_action_mute">Pause</string>

@@ -361,6 +361,14 @@ object NepaliIntentParser {
         return type
     }
 
+    fun classifyAlternatives(alternatives: List<String>): NepaliPhraseType {
+        val types = alternatives.map { classifyPhrase(it, logResult = false) }
+        return types.firstOrNull {
+            it == NepaliPhraseType.NEGATIVE || it == NepaliPhraseType.STOP
+        } ?: types.firstOrNull { it != NepaliPhraseType.NONE }
+            ?: NepaliPhraseType.NONE
+    }
+
     fun parseIntent(transcript: String): ParsedVoiceIntent {
         val norm = normalize(transcript)
         val withoutWake = stripWakeWord(transcript)

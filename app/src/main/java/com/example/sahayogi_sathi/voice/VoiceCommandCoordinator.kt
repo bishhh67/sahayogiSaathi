@@ -11,6 +11,8 @@ import com.example.sahayogi_sathi.contacts.DeviceContactsRepository
 import com.example.sahayogi_sathi.engine.GuideOrchestrator
 import com.example.sahayogi_sathi.llm.LlmRecoveryClient
 import com.example.sahayogi_sathi.speech.TtsManager
+import com.example.sahayogi_sathi.speech.VoiceGoalParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,10 +32,11 @@ class VoiceCommandCoordinator(
     context: Context,
     private val ttsManager: TtsManager,
     private val onStateTransition: (AlwaysOnVoiceState) -> Unit,
+    private val correctionResolver: SpeechCorrectionResolver =
+        SpeechCorrectionResolver(LlmRecoveryClient()),
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val llmClient = LlmRecoveryClient()
     private var pendingIntent: ParsedVoiceIntent? = null
     private var confirmRetryUsed = false
     private var llmJob: Job? = null
@@ -59,12 +62,12 @@ class VoiceCommandCoordinator(
     fun onTranscript(state: AlwaysOnVoiceState, alternatives: List<String>) {
         val primary = alternatives.firstOrNull().orEmpty()
         if (primary.isBlank()) return
-        Log.d(TAG, "stt state=$state alts=$alternatives")
 
         when (state) {
             AlwaysOnVoiceState.IDLE_LISTENING -> handleIdleTranscript(alternatives)
             AlwaysOnVoiceState.COMMAND_CAPTURE -> handleCommandCapture(alternatives)
             AlwaysOnVoiceState.CONFIRMING -> handleConfirming(alternatives)
+            AlwaysOnVoiceState.CHECKING -> Unit
             AlwaysOnVoiceState.GUIDING -> handleGuiding(alternatives)
             AlwaysOnVoiceState.PAUSED -> Unit
         }
@@ -114,7 +117,11 @@ class VoiceCommandCoordinator(
                 .firstOrNull { it.type != VoiceIntentType.UNKNOWN }
             if (quickLocal != null) {
                 Log.i(TAG, "Wake word + command captured in single utterance: ${quickLocal.type}")
-                presentIntentForConfirmation(quickLocal)
+                if (quickLocal.type == VoiceIntentType.WHATSAPP_CALL) {
+                    resolveCommand(alternatives)
+                } else {
+                    presentIntentForConfirmation(quickLocal)
+                }
                 return
             }
             if (stripped.split(' ').size >= 2 &&
@@ -134,10 +141,8 @@ class VoiceCommandCoordinator(
     }
 
     private fun handleCommandCapture(alternatives: List<String>) {
-        val phrase = alternatives
-            .map { NepaliIntentParser.classifyPhrase(it, logResult = true) }
-            .firstOrNull { it == NepaliPhraseType.STOP || it == NepaliPhraseType.NEGATIVE }
-        if (phrase != null) {
+        val phrase = NepaliIntentParser.classifyAlternatives(alternatives)
+        if (phrase == NepaliPhraseType.STOP || phrase == NepaliPhraseType.NEGATIVE) {
             pendingIntent = null
             speakPrompt(
                 nepali = "ठीक छ।",
@@ -145,7 +150,6 @@ class VoiceCommandCoordinator(
             onStateTransition(AlwaysOnVoiceState.IDLE_LISTENING)
             return
         }
-
         resolveCommand(alternatives)
     }
 
@@ -155,13 +159,15 @@ class VoiceCommandCoordinator(
             .map(NepaliIntentParser::parseIntent)
             .firstOrNull { it.type != VoiceIntentType.UNKNOWN }
 
-        if (localMatch != null) {
+        if (localMatch?.type == VoiceIntentType.YOUTUBE_SEARCH_PLAY) {
             presentIntentForConfirmation(localMatch)
             return
         }
 
         val dummyUnknown = ParsedVoiceIntent(type = VoiceIntentType.UNKNOWN, rawTranscript = primary)
-        if (!NepaliIntentParser.shouldUseLlmFallback(primary, dummyUnknown)) {
+        val shouldTryCorrection = localMatch?.type == VoiceIntentType.WHATSAPP_CALL ||
+            alternatives.any { NepaliIntentParser.shouldUseLlmFallback(it, dummyUnknown) }
+        if (!shouldTryCorrection) {
             Log.d(TAG, "Skipping LLM for short/control utterance: '$primary'")
             speakPrompt(
                 nepali = "मैले बुझिन, फेरि भन्नुहोस्।",
@@ -172,17 +178,142 @@ class VoiceCommandCoordinator(
 
         llmJob?.cancel()
         llmJob = scope.launch {
-            Log.i(TAG, "Local parser returned UNKNOWN; invoking Gemini intent fallback")
-            val llmIntent = llmClient.parseVoiceIntent(primary)
-            if (llmIntent != null && llmIntent.type != VoiceIntentType.UNKNOWN) {
-                presentIntentForConfirmation(llmIntent)
+            onStateTransition(AlwaysOnVoiceState.CHECKING)
+            val originalNameGuesses = extractNameGuesses(alternatives, localMatch)
+            val localContactMatch = if (localMatch?.type == VoiceIntentType.WHATSAPP_CALL) {
+                matchDeviceContacts(originalNameGuesses)
             } else {
-                speakPrompt(
-                    nepali = "मैले बुझिन, फेरि भन्नुहोस्।",
+                null
+            }
+            if (localContactMatch is ContactMatchResult.Unique) {
+                presentIntentForConfirmation(
+                    localMatch!!.copy(targetContact = localContactMatch.contact.displayName),
                 )
-                onStateTransition(AlwaysOnVoiceState.COMMAND_CAPTURE)
+                return@launch
+            }
+
+            val correction = try {
+                correctionResolver.resolve(alternatives)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Speech correction failed (${e.javaClass.simpleName}): ${e.message}")
+                null
+            }
+            if (correction == null) {
+                when {
+                    localMatch?.type == VoiceIntentType.WHATSAPP_CALL &&
+                        localContactMatch is ContactMatchResult.Multiple ->
+                        askForFullContactName()
+                    localMatch?.type == VoiceIntentType.WHATSAPP_CALL &&
+                        localMatch.targetContact.isNullOrBlank() -> askForContactName()
+                    localMatch != null -> presentIntentForConfirmation(localMatch)
+                    else -> {
+                        speakPrompt(
+                            nepali = "मैले बुझिन, फेरि भन्नुहोस्।",
+                        )
+                        onStateTransition(AlwaysOnVoiceState.COMMAND_CAPTURE)
+                    }
+                }
+                return@launch
+            }
+
+            when {
+                correction.intent == CorrectedSpeechIntent.CALL &&
+                    correction.confidence >= MIN_CALL_CONFIDENCE -> {
+                    val candidates = (correction.correctedNameGuesses + originalNameGuesses)
+                        .map(EnglishSearchNormalizer::toEnglishContact)
+                        .filter(String::isNotBlank)
+                        .distinct()
+                    val contactMatch = matchDeviceContacts(candidates)
+                    when (contactMatch) {
+                        is ContactMatchResult.Unique -> presentIntentForConfirmation(
+                            ParsedVoiceIntent(
+                                type = VoiceIntentType.WHATSAPP_CALL,
+                                targetContact = contactMatch.contact.displayName,
+                                confidence = correction.confidence,
+                                source = "llm-correction",
+                                rawTranscript = primary,
+                            ),
+                        )
+                        is ContactMatchResult.Multiple -> askForFullContactName()
+                        ContactMatchResult.NoMatch,
+                        null,
+                        -> {
+                            val guessedName = candidates.firstOrNull()
+                                ?: localMatch?.targetContact.orEmpty()
+                            if (guessedName.isBlank()) {
+                                speakPrompt(nepali = "कृपया सम्पर्कको नाम भन्नुहोस्।")
+                                onStateTransition(AlwaysOnVoiceState.COMMAND_CAPTURE)
+                            } else {
+                                presentIntentForConfirmation(
+                                    ParsedVoiceIntent(
+                                        type = VoiceIntentType.WHATSAPP_CALL,
+                                        targetContact = guessedName,
+                                        confidence = correction.confidence,
+                                        source = "llm-correction",
+                                        rawTranscript = primary,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                localMatch?.type == VoiceIntentType.WHATSAPP_CALL &&
+                    localContactMatch is ContactMatchResult.Multiple -> askForFullContactName()
+                localMatch?.type == VoiceIntentType.WHATSAPP_CALL &&
+                    localMatch.targetContact.isNullOrBlank() -> askForContactName()
+                localMatch != null -> presentIntentForConfirmation(localMatch)
+                else -> {
+                    speakPrompt(nepali = "मैले बुझिन, फेरि भन्नुहोस्।")
+                    onStateTransition(AlwaysOnVoiceState.COMMAND_CAPTURE)
+                }
             }
         }
+    }
+
+    private fun extractNameGuesses(
+        alternatives: List<String>,
+        localMatch: ParsedVoiceIntent?,
+    ): List<String> = (alternatives.mapNotNull { alternative ->
+        NepaliIntentParser.parseIntent(alternative).targetContact
+            ?.takeIf(String::isNotBlank)
+            ?: VoiceGoalParser.extractContactName(alternative).takeIf(String::isNotBlank)
+    } + listOfNotNull(localMatch?.targetContact?.takeIf(String::isNotBlank)))
+        .map(EnglishSearchNormalizer::toEnglishContact)
+        .filter(String::isNotBlank)
+        .distinct()
+
+    private suspend fun matchDeviceContacts(names: List<String>): ContactMatchResult? {
+        if (names.isEmpty() ||
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.READ_CONTACTS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
+
+        return try {
+            withContext(Dispatchers.IO) {
+                ContactMatcher.match(names, DeviceContactsRepository.loadContacts(appContext))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "On-device contact matching failed (${e.javaClass.simpleName})")
+            null
+        }
+    }
+
+    private fun askForFullContactName() {
+        speakPrompt(nepali = "धेरै मिल्दोजुल्दो नाम भेटिए। कृपया पूरा नाम भन्नुहोस्।")
+        onStateTransition(AlwaysOnVoiceState.COMMAND_CAPTURE)
+    }
+
+    private fun askForContactName() {
+        speakPrompt(nepali = "कृपया सम्पर्कको नाम भन्नुहोस्।")
+        onStateTransition(AlwaysOnVoiceState.COMMAND_CAPTURE)
     }
 
     private fun handleConfirming(alternatives: List<String>) {
@@ -191,51 +322,73 @@ class VoiceCommandCoordinator(
             return
         }
 
-        val phrase = alternatives
-            .map { NepaliIntentParser.classifyPhrase(it, logResult = true) }
-            .firstOrNull { it != NepaliPhraseType.NONE }
-            ?: NepaliPhraseType.NONE
-
-        when (phrase) {
+        when (NepaliIntentParser.classifyAlternatives(alternatives)) {
             NepaliPhraseType.AFFIRMATIVE -> {
                 pendingIntent = null
                 confirmRetryUsed = false
                 Log.i(TAG, "Voice confirmation accepted for intent=${intent.type}")
                 launchConfirmedIntent(intent)
+                return
             }
 
             NepaliPhraseType.NEGATIVE,
             NepaliPhraseType.STOP,
             -> {
-                pendingIntent = null
-                confirmRetryUsed = false
-                speakPrompt(
-                    nepali = "हुन्छ, मैले रोकें।",
-                )
-                onStateTransition(AlwaysOnVoiceState.IDLE_LISTENING)
+                rejectPendingIntent()
+                return
             }
 
             NepaliPhraseType.REPEAT_HELP -> {
                 presentIntentForConfirmation(intent)
+                return
             }
 
-            else -> {
-                if (!confirmRetryUsed) {
-                    confirmRetryUsed = true
-                    speakPrompt(
-                        nepali = "हो कि होइन भन्नुहोस्।",
-                    )
-                    onStateTransition(AlwaysOnVoiceState.CONFIRMING)
-                } else {
+            else -> Unit
+        }
+
+        llmJob?.cancel()
+        llmJob = scope.launch {
+            onStateTransition(AlwaysOnVoiceState.CHECKING)
+            val correction = try {
+                correctionResolver.resolve(alternatives)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Confirmation correction failed (${e.javaClass.simpleName}): ${e.message}")
+                null
+            }
+            when {
+                correction?.intent == CorrectedSpeechIntent.NO ||
+                    correction?.intent == CorrectedSpeechIntent.CANCEL -> rejectPendingIntent()
+                correction?.intent == CorrectedSpeechIntent.YES &&
+                    correction.confidence >= MIN_YES_CONFIDENCE -> {
                     pendingIntent = null
                     confirmRetryUsed = false
-                    speakPrompt(
-                        nepali = "ठीक छ, पछि फेरि बाबु भन्नुहोस्।",
-                    )
-                    onStateTransition(AlwaysOnVoiceState.IDLE_LISTENING)
+                    launchConfirmedIntent(intent)
                 }
+                else -> handleUnclearConfirmation()
             }
         }
+    }
+
+    private fun handleUnclearConfirmation() {
+        if (!confirmRetryUsed) {
+            confirmRetryUsed = true
+            speakPrompt(nepali = "हो कि होइन भन्नुहोस्।")
+            onStateTransition(AlwaysOnVoiceState.CONFIRMING)
+        } else {
+            pendingIntent = null
+            confirmRetryUsed = false
+            speakPrompt(nepali = "ठीक छ, पछि फेरि बाबु भन्नुहोस्।")
+            onStateTransition(AlwaysOnVoiceState.IDLE_LISTENING)
+        }
+    }
+
+    private fun rejectPendingIntent() {
+        pendingIntent = null
+        confirmRetryUsed = false
+        speakPrompt(nepali = "हुन्छ, मैले रोकें।")
+        onStateTransition(AlwaysOnVoiceState.IDLE_LISTENING)
     }
 
     private fun presentIntentForConfirmation(intent: ParsedVoiceIntent) {
@@ -245,7 +398,11 @@ class VoiceCommandCoordinator(
 
         val prompt = when (intent.type) {
             VoiceIntentType.WHATSAPP_CALL -> {
-                val contact = intent.targetContact.orEmpty().ifBlank { "Kevin" }
+                val contact = intent.targetContact.orEmpty().trim()
+                if (contact.isBlank()) {
+                    askForContactName()
+                    return
+                }
                 "व्हाट्सएपमा $contact लाई कल गर्ने हो?"
             }
 
@@ -256,7 +413,7 @@ class VoiceCommandCoordinator(
 
             VoiceIntentType.UNKNOWN -> return
         }
-        Log.i(TAG, "Confirming intent=${intent.type} target=${intent.targetContact} query=${intent.query} src=${intent.source}")
+        Log.i(TAG, "Confirming intent=${intent.type} source=${intent.source}")
         speakPrompt(prompt)
     }
 
@@ -352,7 +509,7 @@ class VoiceCommandCoordinator(
                 val contacts = DeviceContactsRepository.loadContacts(appContext)
                 when (val result = ContactMatcher.match(listOf(spokenName), contacts)) {
                     is ContactMatchResult.Unique -> result.contact.displayName
-                    is ContactMatchResult.Multiple -> result.contacts.firstOrNull()?.displayName ?: spokenName
+                    is ContactMatchResult.Multiple -> spokenName
                     ContactMatchResult.NoMatch -> spokenName
                 }
             }
@@ -366,5 +523,7 @@ class VoiceCommandCoordinator(
 
     companion object {
         private const val TAG = "SathiVoiceParser"
+        private const val MIN_CALL_CONFIDENCE = 0.65f
+        private const val MIN_YES_CONFIDENCE = 0.8f
     }
 }

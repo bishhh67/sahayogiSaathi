@@ -52,6 +52,14 @@ class NepaliIntentParserTest {
     }
 
     @Test
+    fun negativeAlternativeTakesPrecedenceOverAffirmativeAlternative() {
+        assertEquals(
+            NepaliPhraseType.NEGATIVE,
+            NepaliIntentParser.classifyAlternatives(listOf("ho", "hoina")),
+        )
+    }
+
+    @Test
     fun extractsWhatsAppCallIntentFromRomanNepali() {
         val intent = NepaliIntentParser.parseIntent(
             "Babu mero nati Kevin lai WhatsApp ma call garna sikaideu",

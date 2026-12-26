@@ -254,6 +254,7 @@ class SathiVoiceService : Service() {
             AlwaysOnVoiceState.IDLE_LISTENING -> getString(R.string.voice_notification_idle)
             AlwaysOnVoiceState.COMMAND_CAPTURE -> getString(R.string.voice_notification_active)
             AlwaysOnVoiceState.CONFIRMING -> getString(R.string.voice_notification_confirming)
+            AlwaysOnVoiceState.CHECKING -> getString(R.string.voice_notification_checking)
             AlwaysOnVoiceState.GUIDING -> getString(R.string.voice_notification_guiding)
             AlwaysOnVoiceState.PAUSED -> getString(R.string.voice_notification_muted)
         }

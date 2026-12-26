@@ -33,6 +33,9 @@ enum class VoiceBubbleState {
     /** Calm glowing halo while TTS speaks instructions. */
     SPEAKING,
 
+    /** Visible checking state while a short local or LLM resolution runs. */
+    CHECKING,
+
     /** Dimmed gray when paused/muted. */
     MUTED,
 }
@@ -151,7 +154,7 @@ object VoiceBubbleOverlay {
 
         val view = VoiceBubbleView(context).apply {
             setBubbleState(currentState)
-            contentDescription = "Sahayogi Sathi voice bubble"
+            contentDescription = "Listening for the wake word"
         }
 
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -320,6 +323,13 @@ private class VoiceBubbleView(context: Context) : View(context) {
     fun setBubbleState(newState: VoiceBubbleState) {
         if (state == newState) return
         state = newState
+        contentDescription = when (newState) {
+            VoiceBubbleState.CHECKING -> "Checking your request"
+            VoiceBubbleState.ACTIVE_HEARING -> "Listening for your request"
+            VoiceBubbleState.SPEAKING -> "Speaking instructions"
+            VoiceBubbleState.IDLE_LISTENING -> "Listening for the wake word"
+            VoiceBubbleState.MUTED -> "Voice listener paused"
+        }
         invalidate()
     }
 
@@ -380,6 +390,17 @@ private class VoiceBubbleView(context: Context) : View(context) {
                 canvas.drawCircle(cx, cy, coreRadius, ringPaint)
 
                 drawSpeakingBars(canvas, cx, cy, coreRadius, t)
+            }
+
+            VoiceBubbleState.CHECKING -> {
+                val calm = (sin(t * Math.PI * 2.0) * 0.5 + 0.5).toFloat()
+                haloPaint.color = Color.argb((75 + 45 * calm).toInt(), 0, 150, 136)
+                canvas.drawCircle(cx, cy, coreRadius + (maxRadius - coreRadius) * 0.75f, haloPaint)
+                bodyPaint.color = Color.rgb(0, 105, 92)
+                canvas.drawCircle(cx, cy, coreRadius, bodyPaint)
+                ringPaint.color = Color.argb(220, 178, 223, 219)
+                canvas.drawCircle(cx, cy, coreRadius, ringPaint)
+                drawWaveformDots(canvas, cx, cy, coreRadius, t)
             }
 
             VoiceBubbleState.MUTED -> {
