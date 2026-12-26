@@ -3,18 +3,18 @@ package com.example.sahayogi_sathi.speech
 import android.content.Context
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.example.sahayogi_sathi.BuildConfig
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Wrapper around Android's built-in [TextToSpeech] configured for clear, calm
- * English speech at a slower rate (0.85x) for elderly users.
+ * Wrapper around Android's built-in [TextToSpeech] with cached offline Nepali
+ * and English voices and interruption-aware speech transitions.
  */
 class TtsManager(context: Context) {
 
@@ -23,17 +23,25 @@ class TtsManager(context: Context) {
     private var tts: TextToSpeech? = null
     private var pendingUtterance: PendingUtterance? = null
     private var isReady = false
-    private var isNepaliVoiceActive = false
     private var initializationComplete = false
+    private var nepaliVoice: Voice? = null
+    private var englishVoice: Voice? = null
+    private var selectedVoice: Voice? = null
+    private var transitionPending = false
+    private var transitionGeneration = 0L
+    private var pendingTransition: Runnable? = null
     private val initializationListeners = mutableListOf<(hasNepaliVoice: Boolean, canSpeak: Boolean) -> Unit>()
     private var speakingStateListener: ((Boolean) -> Unit)? = null
     private val requestedAtByUtterance = ConcurrentHashMap<String, Long>()
     private val startedAtByUtterance = ConcurrentHashMap<String, Long>()
     private val completionByUtterance = ConcurrentHashMap<String, () -> Unit>()
 
-    /** True when the installed TTS engine actively selected a `ne-NP` / Nepali voice. */
     val hasNepaliVoice: Boolean
-        get() = isNepaliVoiceActive
+        get() = nepaliVoice != null
+
+    val hasLowQualityOfflineVoice: Boolean
+        get() = listOfNotNull(nepaliVoice, englishVoice)
+            .any { it.quality < Voice.QUALITY_NORMAL }
 
     fun setOnSpeakingChangedListener(listener: ((Boolean) -> Unit)?) {
         speakingStateListener = listener
@@ -42,7 +50,7 @@ class TtsManager(context: Context) {
     fun whenInitialized(listener: (hasNepaliVoice: Boolean, canSpeak: Boolean) -> Unit) {
         mainHandler.post {
             if (initializationComplete) {
-                listener(isNepaliVoiceActive, isReady)
+                listener(hasNepaliVoice, isReady)
             } else {
                 initializationListeners += listener
             }
@@ -82,24 +90,36 @@ class TtsManager(context: Context) {
             return
         }
 
-        val languageResult = selectPreferredLocale(engine)
-        if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
-            languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            Log.w(TAG, "TTS voice data missing or unsupported (code=$languageResult)")
+        val offlineVoices = engine.voices.orEmpty().filterNot { it.isNetworkConnectionRequired }
+        nepaliVoice = offlineVoices
+            .filter { it.locale.language == "ne" }
+            .maxByOrNull { it.quality }
+        englishVoice = offlineVoices
+            .filter { it.locale.language == "en" }
+            .maxByOrNull { it.quality }
+        val initialVoice = nepaliVoice ?: englishVoice
+        if (initialVoice == null) {
+            Log.w(TAG, "No installed offline Nepali or English TTS voice is available")
             completeInitialization()
             return
         }
 
-        val speechRate = if (isNepaliVoiceActive) NEPALI_SPEECH_RATE else ENGLISH_SPEECH_RATE
-        engine.setSpeechRate(speechRate)
+        val languageResult = engine.setLanguage(initialVoice.locale)
+        if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+            languageResult == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Log.w(TAG, "TTS language data missing or unsupported (code=$languageResult)")
+        }
+        engine.voice = initialVoice
+        selectedVoice = initialVoice
+        engine.setSpeechRate(speechRateFor(initialVoice))
         engine.setPitch(1.0f)
         engine.setOnUtteranceProgressListener(createUtteranceProgressListener())
         isReady = true
         Log.i(
             TAG,
-            "TtsManager ready (rate=$speechRate nepaliVoice=$isNepaliVoiceActive " +
-                "voice=${engine.voice?.name} locale=${engine.voice?.locale} quality=${engine.voice?.quality})",
+            "TtsManager ready (offline=true nepaliVoice=${nepaliVoice != null} " +
+                "voice=${initialVoice.name} locale=${initialVoice.locale} quality=${initialVoice.quality})",
         )
 
         pendingUtterance?.let { queued ->
@@ -109,67 +129,38 @@ class TtsManager(context: Context) {
         completeInitialization()
     }
 
+    private fun speechRateFor(voice: Voice): Float =
+        if (voice.locale.language == "ne") NEPALI_SPEECH_RATE else ENGLISH_SPEECH_RATE
+
+    private fun voiceFor(text: String): Voice? {
+        val devanagariText = text.any { it.code in 0x0900..0x097F }
+        return if (devanagariText) {
+            nepaliVoice ?: englishVoice
+        } else {
+            englishVoice ?: nepaliVoice
+        }
+    }
+
+    private fun selectVoiceForText(engine: TextToSpeech, text: String) {
+        val voice = voiceFor(text) ?: return
+        if (selectedVoice != voice) {
+            engine.voice = voice
+            engine.setSpeechRate(speechRateFor(voice))
+            selectedVoice = voice
+        }
+    }
+
     private fun completeInitialization() {
         mainHandler.post {
             if (initializationComplete) return@post
             initializationComplete = true
+            if (!isReady && transitionPending) {
+                transitionPending = false
+                speakingStateListener?.invoke(false)
+            }
             initializationListeners.toList().also { initializationListeners.clear() }
-                .forEach { it(isNepaliVoiceActive, isReady) }
+                .forEach { it(hasNepaliVoice, isReady) }
         }
-    }
-
-    private fun selectPreferredLocale(engine: TextToSpeech): Int {
-        // Check Nepali voice pack first (optional on Poco M2; falls back calmly to English).
-        val nepaliLocale = Locale.forLanguageTag("ne-NP")
-        val nepaliResult = engine.isLanguageAvailable(nepaliLocale)
-        if (nepaliResult >= TextToSpeech.LANG_COUNTRY_AVAILABLE) {
-            val hasInstalledNepali = engine.voices
-                .orEmpty()
-                .any { it.locale.language == "ne" && !it.isNetworkConnectionRequired }
-            if (hasInstalledNepali) {
-                val applied = engine.setLanguage(nepaliLocale)
-                if (applied >= TextToSpeech.LANG_AVAILABLE) {
-                    val offlineNepali = engine.voices
-                        .orEmpty()
-                        .filter { it.locale.language == "ne" && !it.isNetworkConnectionRequired }
-                        .maxByOrNull { it.quality }
-                    if (offlineNepali != null) {
-                        engine.voice = offlineNepali
-                    }
-                    isNepaliVoiceActive = true
-                    Log.i(TAG, "Selected offline Nepali TTS voice: ${engine.voice?.name}")
-                    return applied
-                }
-            }
-        }
-        isNepaliVoiceActive = false
-        return selectEnglishLocale(engine)
-    }
-
-    private fun selectEnglishLocale(engine: TextToSpeech): Int {
-        val candidates = listOf(Locale.forLanguageTag("en-IN"), Locale.US, Locale.UK, Locale.ENGLISH)
-        var bestResult = TextToSpeech.LANG_NOT_SUPPORTED
-        for (locale in candidates) {
-            val result = engine.setLanguage(locale)
-            if (result >= TextToSpeech.LANG_AVAILABLE) {
-                val offlineVoice = engine.voices
-                    .orEmpty()
-                    .filter { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
-                    .maxByOrNull { it.quality }
-                if (offlineVoice != null) {
-                    engine.voice = offlineVoice
-                }
-                if (BuildConfig.DEBUG) {
-                    Log.d(
-                        TAG,
-                        "tts_voice_network_required=${engine.voice?.isNetworkConnectionRequired ?: true}",
-                    )
-                }
-                return result
-            }
-            bestResult = result
-        }
-        return bestResult
     }
 
     fun speak(
@@ -179,15 +170,21 @@ class TtsManager(context: Context) {
     ) {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
+        val speechActive = requestedAtByUtterance.isNotEmpty() || transitionPending
+        if (SpeechTransitionPolicy.shouldPauseBeforeReplacement(flushQueue, speechActive)) {
+            speakAfterTransition(cleaned, onDone = onDone)
+            return
+        }
+        cancelPendingTransition()
+        transitionPending = false
 
-        val engine = tts
         val requestedAtMs = SystemClock.elapsedRealtime()
         val utterance = PendingUtterance(cleaned, requestedAtMs, onDone)
         if (BuildConfig.DEBUG) {
             val queueMode = if (flushQueue) "QUEUE_FLUSH" else "QUEUE_ADD"
             Log.d(TAG, "speak_call_elapsed_ms=$requestedAtMs queue=$queueMode ready=$isReady")
         }
-        if (engine == null || !isReady) {
+        if (tts == null || !isReady) {
             pendingUtterance = utterance
             return
         }
@@ -196,8 +193,49 @@ class TtsManager(context: Context) {
         submit(utterance, queueMode)
     }
 
+    private fun speakAfterTransition(
+        text: String,
+        pauseMs: Long = SpeechTransitionPolicy.PAUSE_MS,
+        onDone: (() -> Unit)? = null,
+    ) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return
+        mainHandler.post {
+            cancelPendingTransition()
+            val generation = transitionGeneration
+            pendingUtterance = null
+            transitionPending = true
+            speakingStateListener?.invoke(true)
+            tts?.stop()
+            val transition = Runnable {
+                if (generation != transitionGeneration) return@Runnable
+                pendingTransition = null
+                submit(
+                    PendingUtterance(cleaned, SystemClock.elapsedRealtime(), onDone),
+                    TextToSpeech.QUEUE_FLUSH,
+                )
+            }
+            pendingTransition = transition
+            mainHandler.postDelayed(transition, pauseMs.coerceAtLeast(0L))
+        }
+    }
+
+    private fun cancelPendingTransition() {
+        transitionGeneration += 1
+        pendingTransition?.let(mainHandler::removeCallbacks)
+        pendingTransition = null
+    }
+
     private fun submit(utterance: PendingUtterance, queueMode: Int) {
-        val engine = tts ?: return
+        val engine = tts ?: run {
+            pendingUtterance = utterance
+            return
+        }
+        if (!isReady) {
+            pendingUtterance = utterance
+            return
+        }
+        selectVoiceForText(engine, utterance.text)
         val utteranceId = UUID.randomUUID().toString()
         requestedAtByUtterance[utteranceId] = utterance.requestedAtMs
         utterance.onDone?.let { completionByUtterance[utteranceId] = it }
@@ -207,6 +245,8 @@ class TtsManager(context: Context) {
             startedAtByUtterance.remove(utteranceId)
             val completion = completionByUtterance.remove(utteranceId)
             Log.e(TAG, "TextToSpeech.speak failed")
+            transitionPending = false
+            speakingStateListener?.invoke(false)
             completion?.invoke()
         }
     }
@@ -216,7 +256,12 @@ class TtsManager(context: Context) {
             val startedAtMs = SystemClock.elapsedRealtime()
             val requestedAtMs = utteranceId?.let(requestedAtByUtterance::get) ?: return
             startedAtByUtterance[utteranceId] = startedAtMs
-            mainHandler.post { speakingStateListener?.invoke(true) }
+            mainHandler.post {
+                if (pendingTransition == null) {
+                    transitionPending = false
+                }
+                speakingStateListener?.invoke(true)
+            }
             if (BuildConfig.DEBUG) {
                 Log.d(
                     TAG,
@@ -228,7 +273,9 @@ class TtsManager(context: Context) {
         override fun onDone(utteranceId: String?) {
             val completion = logUtteranceEnd(utteranceId, "speech_end")
             mainHandler.post {
-                if (requestedAtByUtterance.isEmpty()) speakingStateListener?.invoke(false)
+                if (requestedAtByUtterance.isEmpty() && !transitionPending) {
+                    speakingStateListener?.invoke(false)
+                }
                 completion?.invoke()
             }
         }
@@ -236,7 +283,9 @@ class TtsManager(context: Context) {
         override fun onError(utteranceId: String?) {
             val completion = logUtteranceEnd(utteranceId, "speech_error")
             mainHandler.post {
-                if (requestedAtByUtterance.isEmpty()) speakingStateListener?.invoke(false)
+                if (requestedAtByUtterance.isEmpty() && !transitionPending) {
+                    speakingStateListener?.invoke(false)
+                }
                 completion?.invoke()
             }
         }
@@ -244,7 +293,9 @@ class TtsManager(context: Context) {
         override fun onStop(utteranceId: String?, interrupted: Boolean) {
             logUtteranceEnd(utteranceId, "speech_stopped interrupted=$interrupted")
             mainHandler.post {
-                if (requestedAtByUtterance.isEmpty()) speakingStateListener?.invoke(false)
+                if (requestedAtByUtterance.isEmpty() && !transitionPending) {
+                    speakingStateListener?.invoke(false)
+                }
             }
         }
     }
@@ -267,26 +318,30 @@ class TtsManager(context: Context) {
     }
 
     fun stop() {
+        cancelPendingTransition()
+        transitionPending = false
         pendingUtterance = null
         tts?.stop()
         mainHandler.post { speakingStateListener?.invoke(false) }
     }
 
     fun shutdown() {
-        pendingUtterance = null
+        stop()
         try {
-            tts?.stop()
             tts?.shutdown()
         } catch (e: Exception) {
             Log.w(TAG, "Error shutting down TTS: ${e.message}")
         } finally {
             tts = null
             isReady = false
+            initializationComplete = false
+            nepaliVoice = null
+            englishVoice = null
+            selectedVoice = null
             requestedAtByUtterance.clear()
             startedAtByUtterance.clear()
             completionByUtterance.clear()
             initializationListeners.clear()
-            speakingStateListener?.invoke(false)
             speakingStateListener = null
         }
     }
@@ -302,5 +357,32 @@ class TtsManager(context: Context) {
         const val DEFAULT_SPEECH_RATE = 1.0f
         const val NEPALI_SPEECH_RATE = 1.1f
         const val ENGLISH_SPEECH_RATE = 0.98f
+    }
+}
+
+object TtsManagerProvider {
+    private var sharedManager: TtsManager? = null
+    private var ownerCount = 0
+
+    @Synchronized
+    fun acquire(context: Context): TtsManager {
+        val manager = sharedManager ?: TtsManager(context.applicationContext).also {
+            sharedManager = it
+        }
+        ownerCount += 1
+        return manager
+    }
+
+    @Synchronized
+    fun release(manager: TtsManager) {
+        if (sharedManager !== manager || ownerCount <= 0) {
+            Log.w("SathiTts", "Ignoring unmatched TTS manager release")
+            return
+        }
+        ownerCount -= 1
+        if (ownerCount == 0) {
+            sharedManager = null
+            manager.shutdown()
+        }
     }
 }

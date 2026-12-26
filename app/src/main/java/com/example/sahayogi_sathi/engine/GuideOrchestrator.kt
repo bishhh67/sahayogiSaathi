@@ -21,6 +21,7 @@ import com.example.sahayogi_sathi.model.TaskFlowLoader
 import com.example.sahayogi_sathi.model.UiNodeSnapshot
 import com.example.sahayogi_sathi.model.UiScreenSnapshot
 import com.example.sahayogi_sathi.overlay.OverlayManager
+import com.example.sahayogi_sathi.speech.SpeechInstructionDeduplicator
 import com.example.sahayogi_sathi.speech.TtsManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +81,7 @@ object GuideOrchestrator {
     private var activeGoalText: String = ""
     private var launcherPackages: Set<String> = emptySet()
     private var engineState = RuleEngineState()
-    private var lastSpokenKey: String? = null
+    private val spokenInstructions = SpeechInstructionDeduplicator()
     private var lastExpectedStepId: String? = null
 
     private var snapshotCollectorJob: Job? = null
@@ -88,6 +89,7 @@ object GuideOrchestrator {
     private var autofillJob: Job? = null
     private var recoveryJob: Job? = null
     private var notificationPanelOpen = false
+    private var notificationPanelGeneration = 0
     private var deferredRecoveryAction: DeferredRecovery? = null
 
     private val _state = MutableStateFlow(GuideSessionState())
@@ -114,6 +116,12 @@ object GuideOrchestrator {
 
     fun attachTts(manager: TtsManager) {
         ttsManager = manager
+    }
+
+    fun detachTts(manager: TtsManager) {
+        if (ttsManager === manager) {
+            ttsManager = null
+        }
     }
 
     fun attachServiceTts(manager: TtsManager) {
@@ -172,7 +180,7 @@ object GuideOrchestrator {
         launcherPackages = discoverLauncherPackages(appCtx)
         engineState = RuleEngineState()
         deviationDetector.reset()
-        lastSpokenKey = null
+        spokenInstructions.reset()
         lastExpectedStepId = null
 
         val intro = GuideSpeech.introYouTube(cleanedQuery, PREFER_NEPALI_SPEECH)
@@ -188,7 +196,7 @@ object GuideOrchestrator {
             recoverySource = null,
             recoveryReason = null,
         )
-        activeTts()?.speak(intro)
+        speakIfNew("intro_${flow.id}", intro)
 
         snapshotCollectorJob = scope.launch {
             SathiAccessibilityService.latestSnapshot.collect { snapshot ->
@@ -254,7 +262,7 @@ object GuideOrchestrator {
         launcherPackages = discoverLauncherPackages(appCtx)
         engineState = RuleEngineState()
         deviationDetector.reset()
-        lastSpokenKey = null
+        spokenInstructions.reset()
         lastExpectedStepId = null
 
         val intro = GuideSpeech.introWhatsApp(cleanedContact, PREFER_NEPALI_SPEECH)
@@ -270,7 +278,7 @@ object GuideOrchestrator {
             recoverySource = null,
             recoveryReason = null,
         )
-        activeTts()?.speak(intro)
+        speakIfNew("intro_${flow.id}", intro)
 
         snapshotCollectorJob = scope.launch {
             SathiAccessibilityService.latestSnapshot.collect { snapshot ->
@@ -417,7 +425,7 @@ object GuideOrchestrator {
                     recoveryJob?.cancel()
                     recoveryJob = null
                     deviationDetector.reset()
-                    lastSpokenKey = null // force speaking the resumed step clearly
+                    spokenInstructions.reset() // force speaking the resumed step clearly
                 } else {
                     deviationDetector.clearWaiting()
                 }
@@ -473,7 +481,7 @@ object GuideOrchestrator {
             is RuleDecision.Completed -> {
                 engineState = decision.updatedState
                 OverlayManager.hide()
-                activeTts()?.speak(decision.speakText)
+                speakIfNew("completed_${activeFlowKind}", decision.speakText)
                 val completedMessage = if (activeFlowKind == ActiveFlowKind.YOUTUBE_SEARCH_PLAY) {
                     "Completed! Video playing on YouTube."
                 } else {
@@ -501,15 +509,17 @@ object GuideOrchestrator {
         if (panelOpen) {
             OverlayManager.hideHighlight()
             appContext?.let(OverlayManager::showNotificationPanelSwipeUp)
+            notificationPanelGeneration += 1
             val instruction = GuideSpeech.notificationPanelOpen(PREFER_NEPALI_SPEECH)
             _state.value = _state.value.copy(
                 currentInstruction = instruction,
                 statusMessage = "Paused while the notification panel is open.",
                 isPausedForSystemPanel = true,
             )
-            activeTts()?.speak(instruction)
+            speakIfNew("notification_panel_$notificationPanelGeneration", instruction)
         } else {
             OverlayManager.clearNotificationPanelSwipeUp()
+            spokenInstructions.reset()
             _state.value = _state.value.copy(
                 statusMessage = "Notification panel closed. Resuming this step.",
                 isPausedForSystemPanel = false,
@@ -584,7 +594,7 @@ object GuideOrchestrator {
 
             RecoveryStatus.DONE -> {
                 OverlayManager.hide()
-                activeTts()?.speak(action.speak)
+                speakIfNew("recovery_done_${activeFlowKind}", action.speak)
                 _state.value = _state.value.copy(
                     isRunning = false,
                     isCompleted = true,
@@ -598,7 +608,7 @@ object GuideOrchestrator {
 
             RecoveryStatus.CANNOT_HELP -> {
                 OverlayManager.hide()
-                activeTts()?.speak(action.speak)
+                speakIfNew("recovery_cannot_help_${action.reason}", action.speak)
                 _state.value = _state.value.copy(
                     isRecovering = true,
                     currentInstruction = action.speak,
@@ -651,8 +661,7 @@ object GuideOrchestrator {
                     action.speak
                 }
 
-                lastSpokenKey = "recover_${action.reason}_$spokenText"
-                activeTts()?.speak(spokenText)
+                speakIfNew("recover_${action.reason}_$spokenText", spokenText)
 
                 _state.value = _state.value.copy(
                     isRecovering = true,
@@ -716,7 +725,10 @@ object GuideOrchestrator {
                     _state.value = _state.value.copy(
                         autofillStatus = "Search opened; please type \"$query\".",
                     )
-                    activeTts()?.speak(GuideSpeech.searchOpenedTypeManually(query, PREFER_NEPALI_SPEECH))
+                    speakIfNew(
+                        "search_opened_type_manually_$query",
+                        GuideSpeech.searchOpenedTypeManually(query, PREFER_NEPALI_SPEECH),
+                    )
                 }
 
                 is AutofillResult.Failed -> {
@@ -724,7 +736,10 @@ object GuideOrchestrator {
                     _state.value = _state.value.copy(
                         autofillStatus = "Please tap the blinking search bar and type \"$query\".",
                     )
-                    activeTts()?.speak(GuideSpeech.searchAutofillFailed(query, PREFER_NEPALI_SPEECH))
+                    speakIfNew(
+                        "search_autofill_failed_$query",
+                        GuideSpeech.searchAutofillFailed(query, PREFER_NEPALI_SPEECH),
+                    )
                 }
             }
         }
@@ -753,8 +768,7 @@ object GuideOrchestrator {
     }
 
     private fun speakIfNew(stepKey: String, text: String) {
-        if (lastSpokenKey == stepKey) return
-        lastSpokenKey = stepKey
+        if (!spokenInstructions.shouldSpeak(stepKey)) return
         activeTts()?.speak(text)
     }
 

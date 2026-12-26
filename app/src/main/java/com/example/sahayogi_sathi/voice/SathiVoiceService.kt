@@ -23,6 +23,7 @@ import com.example.sahayogi_sathi.engine.GuideOrchestrator
 import com.example.sahayogi_sathi.overlay.VoiceBubbleOverlay
 import com.example.sahayogi_sathi.overlay.VoiceBubbleState
 import com.example.sahayogi_sathi.speech.TtsManager
+import com.example.sahayogi_sathi.speech.TtsManagerProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +40,7 @@ class SathiVoiceService : Service() {
     private var screenReceiverRegistered = false
     private var currentVoiceState: AlwaysOnVoiceState = AlwaysOnVoiceState.IDLE_LISTENING
     private var currentVoicePrompt: String? = null
+    private var ttsVoiceNotice: String? = null
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -123,7 +125,8 @@ class SathiVoiceService : Service() {
         VoiceBubbleOverlay.hide()
         ttsManager?.let { tts ->
             GuideOrchestrator.detachServiceTts(tts)
-            tts.shutdown()
+            tts.setOnSpeakingChangedListener(null)
+            TtsManagerProvider.release(tts)
         }
         ttsManager = null
         _isRunning.value = false
@@ -139,9 +142,17 @@ class SathiVoiceService : Service() {
             return
         }
 
-        val tts = TtsManager(this)
+        val tts = TtsManagerProvider.acquire(this)
         ttsManager = tts
         GuideOrchestrator.attachServiceTts(tts)
+        tts.whenInitialized { _, canSpeak ->
+            ttsVoiceNotice = when {
+                !canSpeak -> getString(R.string.voice_notification_no_offline_voice)
+                tts.hasLowQualityOfflineVoice -> getString(R.string.voice_notification_low_quality_voice)
+                else -> null
+            }
+            updateNotification(currentVoiceState)
+        }
 
         val coord = VoiceCommandCoordinator(
             context = this,
@@ -272,8 +283,10 @@ class SathiVoiceService : Service() {
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle(getString(R.string.voice_notification_title))
-            .setContentText(currentVoicePrompt ?: contentText)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(currentVoicePrompt ?: contentText))
+            .setContentText(currentVoicePrompt ?: ttsVoiceNotice ?: contentText)
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(currentVoicePrompt ?: ttsVoiceNotice ?: contentText),
+            )
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setSilent(true)

@@ -100,6 +100,8 @@
     <string name="voice_notification_checking">Checking…</string>
     <string name="voice_notification_guiding">Guiding you — say “Rok” to stop</string>
     <string name="voice_notification_muted">Voice listener is paused</string>
+    <string name="voice_notification_no_offline_voice">No offline Nepali or English voice is installed. Install voice data in Android Settings &gt; Accessibility &gt; Text-to-speech output.</string>
+    <string name="voice_notification_low_quality_voice">The installed offline voice is low quality. Install a better voice in Android Settings &gt; Accessibility &gt; Text-to-speech output &gt; Preferred engine settings.</string>
     <string name="voice_notification_action_mute">Pause</string>
     <string name="voice_notification_action_resume">Resume</string>
     <string name="voice_notification_action_stop">Stop</string>

@@ -45,7 +45,7 @@ import com.example.sahayogi_sathi.speech.ConfirmationResponseParser
 import com.example.sahayogi_sathi.speech.NepaliVoicePrompts
 import com.example.sahayogi_sathi.speech.SpeechRecognitionError
 import com.example.sahayogi_sathi.speech.SpeechRecognitionManager
-import com.example.sahayogi_sathi.speech.TtsManager
+import com.example.sahayogi_sathi.speech.TtsManagerProvider
 import com.example.sahayogi_sathi.speech.VoiceGoalParser
 import com.example.sahayogi_sathi.ui.HomeScreen
 import com.example.sahayogi_sathi.ui.SettingsScreen
@@ -85,7 +85,7 @@ fun SahayogiSetupScreen() {
     val isServiceConnected by SathiAccessibilityService.isServiceConnected.collectAsState()
     val isVoiceServiceRunning by SathiVoiceService.isRunning.collectAsState()
     val guideState by GuideOrchestrator.state.collectAsState()
-    val ttsManager = remember(context) { TtsManager(context) }
+    val ttsManager = remember(context) { TtsManagerProvider.acquire(context) }
     val speechRecognitionManager = remember(context) { SpeechRecognitionManager(context) }
     val speechRecognitionState by speechRecognitionManager.state.collectAsState()
     val coroutineScope = rememberCoroutineScope()
@@ -142,7 +142,10 @@ fun SahayogiSetupScreen() {
     }
 
     DisposableEffect(ttsManager) {
-        onDispose { ttsManager.shutdown() }
+        onDispose {
+            GuideOrchestrator.detachTts(ttsManager)
+            TtsManagerProvider.release(ttsManager)
+        }
     }
     DisposableEffect(speechRecognitionManager) {
         onDispose { speechRecognitionManager.shutdown() }
