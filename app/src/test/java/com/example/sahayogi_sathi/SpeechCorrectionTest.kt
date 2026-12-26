@@ -51,14 +51,28 @@ class SpeechCorrectionTest {
         assertNull(LlmRecoveryClient.parseSpeechCorrectionJson("not json"))
         assertNull(
             LlmRecoveryClient.parseSpeechCorrectionJson(
-                """{"intent":"CALL","corrected_name_guesses":["Kevin"],"confidence":1,"extra":"x"}""",
+                """{"intent":"CALL","corrected_name_guesses":["Kevin"],"relation":null,"confidence":1,"extra":"x"}""",
             ),
         )
         assertNull(
             LlmRecoveryClient.parseSpeechCorrectionJson(
-                """{"intent":"PHONE","corrected_name_guesses":["Kevin"],"confidence":1}""",
+                """{"intent":"PHONE","corrected_name_guesses":["Kevin"],"relation":null,"confidence":1}""",
             ),
         )
+        assertNull(
+            LlmRecoveryClient.parseSpeechCorrectionJson(
+                """{"intent":"CALL","corrected_name_guesses":["Kevin"],"confidence":1}""",
+            ),
+        )
+    }
+
+    @Test
+    fun parsesRelationAsCanonicalNepaliValue() {
+        val parsed = LlmRecoveryClient.parseSpeechCorrectionJson(
+            """{"intent":"CALL","corrected_name_guesses":[],"relation":"grandson","confidence":0.9}""",
+        )
+
+        assertEquals(com.example.sahayogi_sathi.voice.FamilyRelation.GRANDSON, parsed?.relation)
     }
 
     @Test

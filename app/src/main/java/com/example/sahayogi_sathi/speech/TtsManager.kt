@@ -24,6 +24,8 @@ class TtsManager(context: Context) {
     private var pendingUtterance: PendingUtterance? = null
     private var isReady = false
     private var isNepaliVoiceActive = false
+    private var initializationComplete = false
+    private val initializationListeners = mutableListOf<(hasNepaliVoice: Boolean, canSpeak: Boolean) -> Unit>()
     private var speakingStateListener: ((Boolean) -> Unit)? = null
     private val requestedAtByUtterance = ConcurrentHashMap<String, Long>()
     private val startedAtByUtterance = ConcurrentHashMap<String, Long>()
@@ -35,6 +37,16 @@ class TtsManager(context: Context) {
 
     fun setOnSpeakingChangedListener(listener: ((Boolean) -> Unit)?) {
         speakingStateListener = listener
+    }
+
+    fun whenInitialized(listener: (hasNepaliVoice: Boolean, canSpeak: Boolean) -> Unit) {
+        mainHandler.post {
+            if (initializationComplete) {
+                listener(isNepaliVoiceActive, isReady)
+            } else {
+                initializationListeners += listener
+            }
+        }
     }
 
     init {
@@ -50,6 +62,7 @@ class TtsManager(context: Context) {
             tts = TextToSpeech(appContext) { status ->
                 if (status != TextToSpeech.SUCCESS) {
                     Log.e(TAG, "TextToSpeech init failed with status=$status")
+                    completeInitialization()
                     return@TextToSpeech
                 }
                 if (BuildConfig.DEBUG) {
@@ -59,17 +72,22 @@ class TtsManager(context: Context) {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to construct TextToSpeech: ${e.message}", e)
+            completeInitialization()
         }
     }
 
     private fun configureEngine() {
-        val engine = tts ?: return
+        val engine = tts ?: run {
+            completeInitialization()
+            return
+        }
 
         val languageResult = selectPreferredLocale(engine)
         if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
             languageResult == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
             Log.w(TAG, "TTS voice data missing or unsupported (code=$languageResult)")
+            completeInitialization()
             return
         }
 
@@ -87,6 +105,16 @@ class TtsManager(context: Context) {
         pendingUtterance?.let { queued ->
             pendingUtterance = null
             submit(queued, TextToSpeech.QUEUE_FLUSH)
+        }
+        completeInitialization()
+    }
+
+    private fun completeInitialization() {
+        mainHandler.post {
+            if (initializationComplete) return@post
+            initializationComplete = true
+            initializationListeners.toList().also { initializationListeners.clear() }
+                .forEach { it(isNepaliVoiceActive, isReady) }
         }
     }
 
@@ -176,8 +204,10 @@ class TtsManager(context: Context) {
         val result = engine.speak(utterance.text, queueMode, null, utteranceId)
         if (result == TextToSpeech.ERROR) {
             requestedAtByUtterance.remove(utteranceId)
-            completionByUtterance.remove(utteranceId)
+            startedAtByUtterance.remove(utteranceId)
+            val completion = completionByUtterance.remove(utteranceId)
             Log.e(TAG, "TextToSpeech.speak failed")
+            completion?.invoke()
         }
     }
 
@@ -204,9 +234,10 @@ class TtsManager(context: Context) {
         }
 
         override fun onError(utteranceId: String?) {
-            logUtteranceEnd(utteranceId, "speech_error")
+            val completion = logUtteranceEnd(utteranceId, "speech_error")
             mainHandler.post {
                 if (requestedAtByUtterance.isEmpty()) speakingStateListener?.invoke(false)
+                completion?.invoke()
             }
         }
 
@@ -254,6 +285,7 @@ class TtsManager(context: Context) {
             requestedAtByUtterance.clear()
             startedAtByUtterance.clear()
             completionByUtterance.clear()
+            initializationListeners.clear()
             speakingStateListener?.invoke(false)
             speakingStateListener = null
         }

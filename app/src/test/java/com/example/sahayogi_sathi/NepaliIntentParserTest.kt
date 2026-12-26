@@ -1,5 +1,7 @@
 package com.example.sahayogi_sathi
 
+import com.example.sahayogi_sathi.voice.FamilyRelation
+import com.example.sahayogi_sathi.voice.FamilyRelationParser
 import com.example.sahayogi_sathi.voice.NepaliIntentParser
 import com.example.sahayogi_sathi.voice.NepaliPhraseType
 import com.example.sahayogi_sathi.voice.VoiceIntentType
@@ -25,6 +27,7 @@ class NepaliIntentParserTest {
         assertEquals(NepaliPhraseType.AFFIRMATIVE, NepaliIntentParser.classifyPhrase("ho"))
         assertEquals(NepaliPhraseType.AFFIRMATIVE, NepaliIntentParser.classifyPhrase("huncha"))
         assertEquals(NepaliPhraseType.AFFIRMATIVE, NepaliIntentParser.classifyPhrase("हजुर"))
+        assertEquals(NepaliPhraseType.AFFIRMATIVE, NepaliIntentParser.classifyPhrase("गर्नु"))
         assertEquals(NepaliPhraseType.AFFIRMATIVE, NepaliIntentParser.classifyPhrase("ठीक छ"))
         assertEquals(NepaliPhraseType.AFFIRMATIVE, NepaliIntentParser.classifyPhrase("a"))
 
@@ -92,6 +95,45 @@ class NepaliIntentParserTest {
         )
         assertEquals(VoiceIntentType.WHATSAPP_CALL, intent.type)
         assertEquals("Kevin", intent.targetContact)
+    }
+
+    @Test
+    fun recognizesLocalRelationCallsWithoutSendingThemToTheLlm() {
+        val nepali = NepaliIntentParser.parseIntent("नाति लाई कल गर्नु छ")
+        val romanized = NepaliIntentParser.parseIntent("nati lai call garnu xa")
+        val english = NepaliIntentParser.parseIntent("call my grandson")
+
+        listOf(nepali, romanized, english).forEach { intent ->
+            assertEquals(VoiceIntentType.WHATSAPP_CALL, intent.type)
+            assertEquals(FamilyRelation.GRANDSON, intent.relation)
+            assertTrue(intent.targetContact.isNullOrBlank())
+        }
+    }
+
+    @Test
+    fun mapsCommonRelationSynonymsToOneLocalValue() {
+        val cases = mapOf(
+            "छोरा" to FamilyRelation.SON,
+            "chhori" to FamilyRelation.DAUGHTER,
+            "grandson" to FamilyRelation.GRANDSON,
+            "नातिनीलाई" to FamilyRelation.GRANDDAUGHTER,
+            "daughter-in-law" to FamilyRelation.DAUGHTER_IN_LAW,
+            "दाइ" to FamilyRelation.OLDER_BROTHER,
+            "bhai" to FamilyRelation.BROTHER,
+            "older sister" to FamilyRelation.OLDER_SISTER,
+            "बहिनी" to FamilyRelation.YOUNGER_SISTER,
+        )
+
+        cases.forEach { (spoken, expected) ->
+            assertEquals(expected, FamilyRelationParser.findInTranscript(spoken))
+        }
+    }
+
+    @Test
+    fun relationCorrectionPhraseIsRecognizedLocally() {
+        assertTrue(NepaliIntentParser.isRelationCorrectionPhrase(listOf("यो होइन")))
+        assertTrue(NepaliIntentParser.isRelationCorrectionPhrase(listOf("yo hoina")))
+        assertFalse(NepaliIntentParser.isRelationCorrectionPhrase(listOf("no")))
     }
 
     @Test

@@ -38,6 +38,7 @@ class SathiVoiceService : Service() {
     private var coordinator: VoiceCommandCoordinator? = null
     private var screenReceiverRegistered = false
     private var currentVoiceState: AlwaysOnVoiceState = AlwaysOnVoiceState.IDLE_LISTENING
+    private var currentVoicePrompt: String? = null
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -150,6 +151,10 @@ class SathiVoiceService : Service() {
                 _voiceState.value = newState
                 voiceManager?.setState(newState)
                 updateNotification(newState)
+            },
+            onPromptChanged = { prompt ->
+                currentVoicePrompt = prompt
+                updateNotification(currentVoiceState)
             },
         )
         coordinator = coord
@@ -267,7 +272,8 @@ class SathiVoiceService : Service() {
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
             .setContentTitle(getString(R.string.voice_notification_title))
-            .setContentText(contentText)
+            .setContentText(currentVoicePrompt ?: contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(currentVoicePrompt ?: contentText))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setSilent(true)

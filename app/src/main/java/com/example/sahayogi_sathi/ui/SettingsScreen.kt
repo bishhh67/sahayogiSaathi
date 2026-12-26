@@ -17,14 +17,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -39,6 +46,8 @@ import com.example.sahayogi_sathi.ui.theme.SathiReadyGreenContainer
 import com.example.sahayogi_sathi.ui.theme.SathiVerifyAmber
 import com.example.sahayogi_sathi.ui.theme.SathiVerifyAmberContainer
 import com.example.sahayogi_sathi.utils.PermissionStatus
+import com.example.sahayogi_sathi.voice.FamilyRelation
+import com.example.sahayogi_sathi.voice.RememberedFamilyRelation
 
 private enum class PermissionBadgeState {
     READY,
@@ -60,6 +69,9 @@ fun SettingsScreen(
     onOpenMiuiPopup: () -> Unit,
     onOpenMiuiAutostart: () -> Unit,
     onOpenBattery: () -> Unit,
+    familyRelations: List<RememberedFamilyRelation>,
+    onEditFamilyRelation: (RememberedFamilyRelation, FamilyRelation, String) -> Unit,
+    onForgetFamilyRelation: (RememberedFamilyRelation) -> Unit,
 ) {
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { contentPadding ->
         Box(
@@ -147,6 +159,116 @@ fun SettingsScreen(
                     hasRequiredPermissions = microphoneGranted && permissionStatus.overlayGranted,
                     onToggle = onToggleVoiceService,
                 )
+                FamilyRelationMemoryCard(
+                    entries = familyRelations,
+                    onEdit = onEditFamilyRelation,
+                    onForget = onForgetFamilyRelation,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FamilyRelationMemoryCard(
+    entries: List<RememberedFamilyRelation>,
+    onEdit: (RememberedFamilyRelation, FamilyRelation, String) -> Unit,
+    onForget: (RememberedFamilyRelation) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_family_relations_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.settings_family_relations_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (entries.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_family_relations_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            entries.forEach { entry ->
+                var editedName by remember(entry.relation, entry.contactName) {
+                    mutableStateOf(entry.contactName)
+                }
+                var editedRelation by remember(entry.relation, entry.contactName) {
+                    mutableStateOf(entry.relation)
+                }
+                var relationMenuExpanded by remember(entry.relation, entry.contactName) {
+                    mutableStateOf(false)
+                }
+                Text(
+                    text = "${entry.relation.nepaliLabel}: ${entry.contactName}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(R.string.settings_family_relation_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Box {
+                    OutlinedButton(
+                        onClick = { relationMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("${editedRelation.nepaliLabel} (${editedRelation.englishLabel})")
+                    }
+                    DropdownMenu(
+                        expanded = relationMenuExpanded,
+                        onDismissRequest = { relationMenuExpanded = false },
+                    ) {
+                        FamilyRelation.entries.forEach { relation ->
+                            DropdownMenuItem(
+                                text = { Text("${relation.nepaliLabel} (${relation.englishLabel})") },
+                                onClick = {
+                                    editedRelation = relation
+                                    relationMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = editedName,
+                    onValueChange = { editedName = it },
+                    label = { Text(stringResource(R.string.settings_family_relation_contact_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = { onEdit(entry, editedRelation, editedName.trim()) },
+                    enabled = editedName.isNotBlank() && (
+                        editedRelation != entry.relation || !editedName.trim().equals(entry.contactName, true)
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(stringResource(R.string.settings_family_relation_save))
+                }
+                OutlinedButton(
+                    onClick = { onForget(entry) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Text(stringResource(R.string.settings_family_relation_forget))
+                }
             }
         }
     }

@@ -13,6 +13,13 @@
     <string name="settings_title">Settings</string>
     <string name="settings_back_content_description">Back to Home</string>
     <string name="settings_subtitle">Allow these permissions for step-by-step guidance.</string>
+    <string name="settings_family_relations_title">Family relations</string>
+    <string name="settings_family_relations_desc">Names are stored only on this phone. Edit a saved contact name or forget a relation.</string>
+    <string name="settings_family_relations_empty">No family relations saved yet.</string>
+    <string name="settings_family_relation_label">Relation</string>
+    <string name="settings_family_relation_contact_name">Contact name</string>
+    <string name="settings_family_relation_save">Save corrected name</string>
+    <string name="settings_family_relation_forget">Forget this relation</string>
     <string name="settings_microphone_title">Microphone</string>
     <string name="settings_microphone_desc">Lets you say the name of the person you want to call.</string>
     <string name="settings_microphone_action">Allow microphone</string>

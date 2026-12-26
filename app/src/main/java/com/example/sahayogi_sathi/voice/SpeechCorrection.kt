@@ -14,6 +14,7 @@ data class SpeechCorrection(
     val intent: CorrectedSpeechIntent,
     val correctedNameGuesses: List<String>,
     val confidence: Float,
+    val relation: FamilyRelation? = null,
 )
 
 fun interface SpeechCorrectionClient {

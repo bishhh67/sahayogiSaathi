@@ -51,7 +51,9 @@ import com.example.sahayogi_sathi.ui.HomeScreen
 import com.example.sahayogi_sathi.ui.SettingsScreen
 import com.example.sahayogi_sathi.ui.theme.Sahayogi_sathiTheme
 import com.example.sahayogi_sathi.utils.MiuiPermissionHelper
+import com.example.sahayogi_sathi.voice.RememberedFamilyRelation
 import com.example.sahayogi_sathi.voice.SathiVoiceService
+import com.example.sahayogi_sathi.voice.SharedPreferencesFamilyRelationStorage
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +92,7 @@ fun SahayogiSetupScreen() {
     val contactsPreferences = remember(context) {
         context.getSharedPreferences(CONTACT_PREFERENCES, Context.MODE_PRIVATE)
     }
+    val familyRelationStorage = remember(context) { SharedPreferencesFamilyRelationStorage(context) }
 
     var showingSettings by rememberSaveable { mutableStateOf(false) }
     var contactName by rememberSaveable { mutableStateOf("Kevin") }
@@ -99,6 +102,9 @@ fun SahayogiSetupScreen() {
     var contactMatchMessage by remember { mutableStateOf<String?>(null) }
     var contactResolution by remember { mutableStateOf<ContactResolutionState>(ContactResolutionState.Idle) }
     var recentContacts by remember { mutableStateOf(RecentContactsStore.load(context)) }
+    var rememberedFamilyRelations by remember {
+        mutableStateOf(familyRelationStorage.all())
+    }
     var pendingSpokenNames by remember { mutableStateOf(emptyList<String>()) }
     var confirmationRetryUsed by remember { mutableStateOf(false) }
     var confirmationListening by remember { mutableStateOf(false) }
@@ -145,6 +151,7 @@ fun SahayogiSetupScreen() {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionStatus = MiuiPermissionHelper.getPermissionStatus(context)
+                rememberedFamilyRelations = familyRelationStorage.all()
                 microphoneGranted = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO,
@@ -559,6 +566,15 @@ fun SahayogiSetupScreen() {
         SettingsScreen(
             permissionStatus = permissionStatus,
             microphoneGranted = microphoneGranted,
+            familyRelations = rememberedFamilyRelations,
+            onEditFamilyRelation = { entry: RememberedFamilyRelation, relation, newName ->
+                familyRelationStorage.update(entry, relation, newName)
+                rememberedFamilyRelations = familyRelationStorage.all()
+            },
+            onForgetFamilyRelation = { entry: RememberedFamilyRelation ->
+                familyRelationStorage.forget(entry.relation, entry.contactName)
+                rememberedFamilyRelations = familyRelationStorage.all()
+            },
             isVoiceServiceRunning = isVoiceServiceRunning,
             onToggleVoiceService = {
                 if (isVoiceServiceRunning) {

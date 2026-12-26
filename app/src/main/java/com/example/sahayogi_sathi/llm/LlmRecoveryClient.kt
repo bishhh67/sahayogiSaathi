@@ -399,13 +399,16 @@ class LlmRecoveryClient(
             Correct speech-to-text for a Nepali/English voice assistant. The user JSON contains
             only Android speech-recognition alternatives. Do not assume access to contacts,
             phone numbers, or recent selections. Return ONLY strict JSON with exactly these keys:
-            {"intent":"CALL|YES|NO|CANCEL|UNKNOWN","corrected_name_guesses":["name"],"confidence":0.0}
+            {"intent":"CALL|YES|NO|CANCEL|UNKNOWN","corrected_name_guesses":["name"],"relation":null,"confidence":0.0}
             Use an empty array when there is no person's name. Correct phonetic and Romanized
             Nepali names, and remove filler such as "call my grandson", "on WhatsApp", "lai",
             "garna", and wake words. For example, "call my grandson Keven on WhatsApp" becomes
-            intent CALL and corrected_name_guesses ["Kevin"]. Do not invent a name. YES means an
-            unambiguous affirmative; NO and CANCEL are both negative; otherwise use UNKNOWN.
-            Confidence must be a number from 0 to 1. No markdown or additional keys.
+            intent CALL and corrected_name_guesses ["Kevin"]. Map relation synonyms to one canonical
+            Nepali value: son=छोरा, daughter=छोरी, grandson=नाति, granddaughter=नातिनी,
+            daughter-in-law=बुहारी, older brother=दाइ, brother=भाइ, older sister=दिदी,
+            younger sister=बहिनी. The relation must be a canonical Nepali string or JSON null. Do not invent a name or
+            relation. YES means an unambiguous affirmative; NO and CANCEL are both negative;
+            otherwise use UNKNOWN. Confidence must be a number from 0 to 1. No markdown or extra keys.
         """.trimIndent()
 
         private val VOICE_INTENT_SYSTEM_PROMPT = """
@@ -417,6 +420,7 @@ class LlmRecoveryClient(
               "intent": "WHATSAPP_CALL | YOUTUBE_SEARCH_PLAY | UNKNOWN",
               "target": "short English/ASCII contact name or null",
               "query": "short English/ASCII YouTube search query (1-3 words max) or null",
+              "relation": null,
               "speak_ne": "Short friendly confirmation question in Devanagari Nepali"
             }
             Rules:
@@ -432,6 +436,8 @@ class LlmRecoveryClient(
                 -> intent="WHATSAPP_CALL", target="Kushal Mishra", query=null.
             - For calls, remove wake words, possessives, and relationship terms such as "mero", "nati",
               "grandson", and "my". The target is only the person's actual name before "lai"/"call".
+            - Set relation to one canonical Nepali value (छोरा, छोरी, नाति, नातिनी, बुहारी, दाइ, भाइ,
+              दिदी, बहिनी) when recognized, or JSON null otherwise.
             - If the utterance is unrelated or unclear, set intent="UNKNOWN", target=null, query=null, speak_ne="मैले बुझिनँ, फेरि भन्नुहोस्।".
         """.trimIndent()
 
@@ -450,6 +456,13 @@ class LlmRecoveryClient(
                 .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
             val speakNe = obj.optString("speak_ne", "").trim()
                 .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val relationValue = obj.opt("relation")
+            val relation = when (relationValue) {
+                null, JSONObject.NULL -> null
+                is String -> com.example.sahayogi_sathi.voice.FamilyRelation.fromValue(relationValue)
+                    ?: com.example.sahayogi_sathi.voice.FamilyRelationParser.findInTranscript(rawTranscript)
+                else -> null
+            } ?: com.example.sahayogi_sathi.voice.FamilyRelationParser.findInTranscript(rawTranscript)
 
             val transcriptTarget = if (
                 intentType == VoiceIntentType.WHATSAPP_CALL && rawTranscript.isNotBlank()
@@ -475,6 +488,7 @@ class LlmRecoveryClient(
                 confidence = if (intentType != VoiceIntentType.UNKNOWN) 0.85f else 0f,
                 source = "llm",
                 rawTranscript = rawTranscript,
+                relation = relation,
             )
         } catch (e: Exception) {
             try {
@@ -490,9 +504,10 @@ class LlmRecoveryClient(
         internal fun parseSpeechCorrectionJson(rawText: String): SpeechCorrection? {
             return try {
                 val obj = JSONObject(rawText)
-                if (obj.length() != 3 ||
+                if (obj.length() != 4 ||
                     !obj.has("intent") ||
                     !obj.has("corrected_name_guesses") ||
+                    !obj.has("relation") ||
                     !obj.has("confidence")
                 ) {
                     return null
@@ -513,11 +528,18 @@ class LlmRecoveryClient(
                     }
                 }
 
+                val relationValue = obj.opt("relation")
+                val relation = when (relationValue) {
+                    null, JSONObject.NULL -> null
+                    is String -> com.example.sahayogi_sathi.voice.FamilyRelation.fromValue(relationValue)
+                        ?: return null
+                    else -> return null
+                }
                 val confidenceNumber = obj.opt("confidence") as? Number ?: return null
                 val confidence = confidenceNumber.toFloat()
                 if (!confidence.isFinite() || confidence !in 0f..1f) return null
 
-                SpeechCorrection(intent, guesses, confidence)
+                SpeechCorrection(intent, guesses, confidence, relation)
             } catch (_: Exception) {
                 null
             }

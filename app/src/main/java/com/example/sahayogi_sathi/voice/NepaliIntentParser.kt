@@ -27,6 +27,7 @@ data class ParsedVoiceIntent(
     val confidence: Float = 0f,
     val source: String = "local",
     val rawTranscript: String = "",
+    val relation: FamilyRelation? = null,
 )
 
 /**
@@ -73,6 +74,7 @@ object NepaliIntentParser {
         "hajur",
         "gara",
         "gar",
+        "garnu",
         "ho",
         "yeah",
         "yes",
@@ -83,6 +85,7 @@ object NepaliIntentParser {
         "हुन्छ",
         "हजुर",
         "गर",
+        "गर्नु",
         "अँ",
     )
 
@@ -225,8 +228,8 @@ object NepaliIntentParser {
         "call", "kal", "koll", "phone", "ring", "dial", "video", "voice",
         "कल", "फोन", "भिडियो",
         "gar", "gara", "garna", "garne", "gardeu", "gardeuna", "garideu", "garideuna",
-        "gardinus", "garidinus", "garidinu", "garnus", "garnuhos", "hanideu", "handeu", "hannus",
-        "गर्न", "गर", "गर्नुस्", "गर्नुहोस्", "गरिदेउ", "गरिदेउन", "गर्देउ", "गर्देउन", "गर्दिनुस्", "गर्दिनु",
+        "gardinus", "garidinus", "garidinu", "garnus", "garnuhos", "garnu", "hanideu", "handeu", "hannus",
+        "गर्न", "गर", "गर्नु", "गर्नुस्", "गर्नुहोस्", "गरिदेउ", "गरिदेउन", "गर्देउ", "गर्देउन", "गर्दिनुस्", "गर्दिनु",
         "sika", "sikau", "sikauna", "sikaideu", "sikaideuna", "sikaidinu", "sikaidinus",
         "sikha", "sikhai", "sikhade", "sikhao", "karna", "karne",
         "सिकाउ", "सिकाउन", "सिकाइदेउ", "सिकाइदेउन", "सिकाइदिनु", "सिकाइदिनुस्",
@@ -246,7 +249,8 @@ object NepaliIntentParser {
         "mother", "father", "mom", "dad", "brother", "sister", "uncle", "aunt",
         "cousin", "friend", "my", "please", "plz", "kripaya", "can", "could", "would",
         "want", "need", "like", "to", "you", "on", "in", "via", "using", "the",
-        "ma", "mah", "mein", "me", "lai", "le", "ko", "ki", "ka", "ne", "ni", "na", "ta", "chai", "chha", "cha",
+        "older", "younger", "law",
+        "ma", "mah", "mein", "me", "lai", "le", "ko", "ki", "ka", "ne", "ni", "na", "ta", "chai", "chha", "cha", "xa", "xha",
         "whatsapp", "whats", "app", "watsapp", "whatsap",
         "call", "video", "voice", "phone", "ring", "dial", "contact", "kal", "koll",
         "garna", "gara", "gar", "garne", "gardeu", "gardeuna", "garideu", "garideuna",
@@ -255,16 +259,16 @@ object NepaliIntentParser {
         "sikaideu", "sikaideuna", "sikaidinu", "sikaidinus", "sikau", "sikauna", "sika",
         "sikhai", "sikha", "sikhade", "sikhao", "bata", "batao", "bataideu",
         "lagi", "laga", "bhan", "bhana", "bhannus", "bhanideu", "deu", "deuna", "dinu", "dinus",
-        "huncha", "hunchha", "ho", "hajur",
+        "huncha", "hunchha", "ho", "hajur", "garnu",
         "बाबु", "साथी", "मेरो", "मलाई", "हाम्रो", "हामीलाई", "एकचोटि", "अलि", "कृपया", "अनि", "पनि",
-        "नाति", "नातिनी", "छोरा", "छोरी", "भाइ", "बहिनी", "दाजु", "दाइ", "दिदी", "आमा", "बुबा", "बुवा",
+        "नाति", "नातिनी", "छोरा", "छोरी", "बुहारी", "भाइ", "बहिनी", "दाजु", "दाइ", "दिदी", "आमा", "बुबा", "बुवा",
         "लाई", "मा", "ले", "को", "कि", "का", "न", "त", "चाहिँ",
         "व्हाट्सएप", "ह्वाट्सएप", "वाट्सएप",
         "व्हाट्सएपमा", "ह्वाट्सएपमा", "वाट्सएपमा",
         "कल", "फोन", "भिडियो",
-        "गर्न", "गर", "गर्नुस्", "गर्नुहोस्", "गरिदेउ", "गरिदेउन", "गर्देउ", "गर्देउन", "गर्दिनुस्", "गर्दिनु",
+        "गर्न", "गर", "गर्नु", "गर्नुस्", "गर्नुहोस्", "गरिदेउ", "गरिदेउन", "गर्देउ", "गर्देउन", "गर्दिनुस्", "गर्दिनु",
         "सिकाइदेउ", "सिकाइदेउन", "सिकाइदिनु", "सिकाइदिनुस्", "सिकाउ", "सिकाउन",
-        "देउ", "देउन", "दिनु", "दिनुस्", "भन", "भन्नुस्", "भनिदेउ", "हजुर", "हुन्छ", "हो", "सुन्नुस्",
+        "देउ", "देउन", "दिनु", "दिनुस्", "भन", "भन्नुस्", "भनिदेउ", "हजुर", "हुन्छ", "हो", "छ", "सुन्नुस्",
     )
 
     private val FILLER_WORDS_FOR_YOUTUBE = setOf(
@@ -377,6 +381,7 @@ object NepaliIntentParser {
         }
 
         val tokens = withoutWake.split(' ').filter { it.isNotBlank() }
+        val relation = FamilyRelationParser.findInTranscript(withoutWake)
         val hasWhatsApp = WHATSAPP_KEYWORDS.any { norm.contains(it) }
         val hasYouTube = YOUTUBE_KEYWORDS.any { norm.contains(it) }
         val hasCall = CALL_KEYWORDS.any { norm.containsPhrase(it) || norm.contains(it) }
@@ -409,8 +414,20 @@ object NepaliIntentParser {
                     confidence = if (hasWhatsApp) 0.94f else 0.80f,
                     source = "local",
                     rawTranscript = transcript,
+                    relation = relation,
                 )
                 safeLog("intent=${result.type} target='${result.targetContact}' conf=${result.confidence} raw='$transcript'")
+                return result
+            }
+            if (relation != null) {
+                val result = ParsedVoiceIntent(
+                    type = VoiceIntentType.WHATSAPP_CALL,
+                    relation = relation,
+                    confidence = if (hasWhatsApp) 0.94f else 0.80f,
+                    source = "local",
+                    rawTranscript = transcript,
+                )
+                safeLog("intent=${result.type} relation=${relation.name} missing_contact=true raw='$transcript'")
                 return result
             }
         }
@@ -420,6 +437,14 @@ object NepaliIntentParser {
 
     fun extractContactNamePublic(transcript: String): String =
         EnglishSearchNormalizer.toEnglishContact(extractWhatsAppContact(stripWakeWord(transcript)))
+
+    fun isRelationCorrectionPhrase(alternatives: List<String>): Boolean = alternatives.any { phrase ->
+        val normalized = normalize(phrase)
+        normalized.containsPhrase("yo hoina") ||
+            normalized.containsPhrase("यो होइन") ||
+            normalized.containsPhrase("wrong relation") ||
+            normalized.containsPhrase("not my")
+    }
 
     fun shouldUseLlmFallback(transcript: String, localIntent: ParsedVoiceIntent): Boolean {
         if (localIntent.type != VoiceIntentType.UNKNOWN) return false
