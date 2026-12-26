@@ -42,6 +42,7 @@ import com.example.sahayogi_sathi.contacts.RecentContactsStore
 import com.example.sahayogi_sathi.engine.GuideOrchestrator
 import com.example.sahayogi_sathi.speech.ConfirmationResponse
 import com.example.sahayogi_sathi.speech.ConfirmationResponseParser
+import com.example.sahayogi_sathi.speech.NepaliVoicePrompts
 import com.example.sahayogi_sathi.speech.SpeechRecognitionError
 import com.example.sahayogi_sathi.speech.SpeechRecognitionManager
 import com.example.sahayogi_sathi.speech.TtsManager
@@ -50,6 +51,7 @@ import com.example.sahayogi_sathi.ui.HomeScreen
 import com.example.sahayogi_sathi.ui.SettingsScreen
 import com.example.sahayogi_sathi.ui.theme.Sahayogi_sathiTheme
 import com.example.sahayogi_sathi.utils.MiuiPermissionHelper
+import com.example.sahayogi_sathi.voice.SathiVoiceService
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +81,7 @@ fun SahayogiSetupScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isServiceConnected by SathiAccessibilityService.isServiceConnected.collectAsState()
+    val isVoiceServiceRunning by SathiVoiceService.isRunning.collectAsState()
     val guideState by GuideOrchestrator.state.collectAsState()
     val ttsManager = remember(context) { TtsManager(context) }
     val speechRecognitionManager = remember(context) { SpeechRecognitionManager(context) }
@@ -120,6 +123,17 @@ fun SahayogiSetupScreen() {
     LaunchedEffect(ttsManager) {
         GuideOrchestrator.attachTts(ttsManager)
     }
+    LaunchedEffect(microphoneGranted, permissionStatus.overlayGranted) {
+        if (microphoneGranted && permissionStatus.overlayGranted && !SathiVoiceService.isRunning.value) {
+            ContextCompat.startForegroundService(
+                context,
+                SathiVoiceService.createStartIntent(context, SathiVoiceService.REASON_USER_APP),
+            )
+        }
+    }
+    LaunchedEffect(speechRecognitionState.isListening) {
+        SathiVoiceService.setExternalSttActive(context, speechRecognitionState.isListening)
+    }
 
     DisposableEffect(ttsManager) {
         onDispose { ttsManager.shutdown() }
@@ -149,8 +163,6 @@ fun SahayogiSetupScreen() {
     val contactPickerErrorText = stringResource(R.string.contact_picker_error)
     val contactPickerUnavailableText = stringResource(R.string.contact_picker_unavailable)
     val contactChoiceFeedbackText = stringResource(R.string.contact_choice_feedback)
-    val contactConfirmationMessageTemplate = stringResource(R.string.contact_confirmation_message)
-    val contactConfirmationRetryTemplate = stringResource(R.string.contact_confirmation_voice_retry)
     val contactConfirmationVoicePromptTemplate = stringResource(R.string.contact_confirmation_voice_prompt)
     val contactConfirmationUnclearText = stringResource(R.string.contact_confirmation_voice_unclear)
     val contactConfirmationUnavailableText = stringResource(R.string.contact_confirmation_voice_unavailable)
@@ -171,7 +183,9 @@ fun SahayogiSetupScreen() {
         contactName = names.firstOrNull().orEmpty()
         contactResolution = ContactResolutionState.Idle
         contactMatchMessage = message
-        if (!message.isNullOrBlank()) ttsManager.speak(message)
+        if (!message.isNullOrBlank()) {
+            ttsManager.speak(NepaliVoicePrompts.contactsPermissionDenied(names.firstOrNull().orEmpty()))
+        }
     }
 
     fun acceptContact(contact: PhoneContact) {
@@ -192,8 +206,7 @@ fun SahayogiSetupScreen() {
         pendingConfirmationAudioStart = false
         confirmationPromptGeneration++
         val promptGeneration = confirmationPromptGeneration
-        val template = if (retry) contactConfirmationRetryTemplate else contactConfirmationMessageTemplate
-        val message = String.format(Locale.getDefault(), template, contact.displayName)
+        val message = NepaliVoicePrompts.confirmCall(contact.displayName, retry)
         ttsManager.speak(message) {
             val currentConfirmation = contactResolution as? ContactResolutionState.Confirming
             if (promptGeneration == confirmationPromptGeneration &&
@@ -239,7 +252,7 @@ fun SahayogiSetupScreen() {
         } else {
             val message = contactConfirmationUnclearText
             contactMatchMessage = message
-            ttsManager.speak(message)
+            ttsManager.speak(NepaliVoicePrompts.CONFIRMATION_UNCLEAR)
         }
     }
 
@@ -260,14 +273,14 @@ fun SahayogiSetupScreen() {
             contact.displayName,
         )
         contactMatchMessage = message
-        ttsManager.speak(message)
+        ttsManager.speak(NepaliVoicePrompts.cancelCall(contact.displayName))
     }
 
     fun showNoContactMatch(spokenName: String) {
         contactName = ""
         contactResolution = ContactResolutionState.NoMatch(spokenName)
         contactMatchMessage = String.format(Locale.getDefault(), contactNoMatchTemplate, spokenName)
-        ttsManager.speak(contactMatchMessage.orEmpty())
+        ttsManager.speak(NepaliVoicePrompts.contactNotFound(spokenName))
     }
 
     fun requestNameAgain() {
@@ -281,7 +294,7 @@ fun SahayogiSetupScreen() {
         contactName = ""
         contactResolution = ContactResolutionState.NoMatch(pendingSpokenNames.firstOrNull().orEmpty())
         contactMatchMessage = contactTryAgainText
-        ttsManager.speak(contactTryAgainText)
+        ttsManager.speak(NepaliVoicePrompts.TRY_AGAIN)
     }
 
     suspend fun matchDeviceContacts(spokenNames: List<String>) {
@@ -316,7 +329,7 @@ fun SahayogiSetupScreen() {
                         contacts = result.contacts,
                         totalCount = result.totalCount,
                     )
-                    ttsManager.speak(contactChoiceQuestionText)
+                    ttsManager.speak(NepaliVoicePrompts.CHOOSE_CONTACT)
                 }
             }
         } catch (e: CancellationException) {
@@ -372,7 +385,7 @@ fun SahayogiSetupScreen() {
                 acceptContact(selectedContact)
             } else {
                 contactResolution = currentResolution.copy(feedback = contactChoiceFeedbackText)
-                ttsManager.speak(contactChoiceFeedbackText)
+                ttsManager.speak(NepaliVoicePrompts.choiceFeedback())
             }
             return
         }
@@ -485,7 +498,7 @@ fun SahayogiSetupScreen() {
                 )
             } else {
                 contactMatchMessage = homeStatusNeededBody
-                ttsManager.speak(homeStatusNeededBody)
+                ttsManager.speak(NepaliVoicePrompts.ACCESSIBILITY_REQUIRED)
             }
         }
         voiceYesBlinking = false
@@ -546,6 +559,17 @@ fun SahayogiSetupScreen() {
         SettingsScreen(
             permissionStatus = permissionStatus,
             microphoneGranted = microphoneGranted,
+            isVoiceServiceRunning = isVoiceServiceRunning,
+            onToggleVoiceService = {
+                if (isVoiceServiceRunning) {
+                    context.startService(SathiVoiceService.createStopIntent(context))
+                } else if (microphoneGranted && permissionStatus.overlayGranted) {
+                    ContextCompat.startForegroundService(
+                        context,
+                        SathiVoiceService.createStartIntent(context, SathiVoiceService.REASON_USER_APP),
+                    )
+                }
+            },
             onBack = { showingSettings = false },
             onOpenAccessibility = { MiuiPermissionHelper.openAccessibilitySettings(context) },
             onOpenOverlay = { MiuiPermissionHelper.openOverlaySettings(context) },
@@ -618,6 +642,12 @@ fun SahayogiSetupScreen() {
                     context = context,
                     contactName = contactName,
                     goToHome = true,
+                )
+            },
+            onStartYouTubeBhajan = {
+                GuideOrchestrator.startYouTubeSearchPlay(
+                    context = context,
+                    query = "bhajan",
                 )
             },
             onRepeatInstruction = { GuideOrchestrator.repeatCurrentInstruction() },

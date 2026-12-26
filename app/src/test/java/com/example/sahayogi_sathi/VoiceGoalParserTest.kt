@@ -42,4 +42,16 @@ class VoiceGoalParserTest {
         assertEquals("Mom", VoiceGoalParser.extractContactName("Please call Mom"))
         assertEquals("", VoiceGoalParser.extractContactName("Call my grandson"))
     }
+
+    @Test
+    fun extractsContactFromNepaliCallRequest() {
+        assertEquals(
+            "Kevin",
+            VoiceGoalParser.extractContactName("Babu mero nati kevin lai call gardeuna"),
+        )
+        assertEquals(
+            "Kevin",
+            VoiceGoalParser.extractContactName("बाबु मेरो नाति केभिनलाई कल गर्देउन"),
+        )
+    }
 }

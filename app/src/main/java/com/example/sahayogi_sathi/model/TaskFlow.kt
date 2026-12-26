@@ -53,6 +53,7 @@ data class TaskFlow(
 object TaskFlowLoader {
 
     const val WHATSAPP_VIDEO_CALL_ASSET = "flows/whatsapp_video_call.json"
+    const val YOUTUBE_SEARCH_PLAY_ASSET = "flows/youtube_search_play.json"
 
     fun loadFromAssets(
         context: Context,

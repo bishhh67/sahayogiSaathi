@@ -16,6 +16,7 @@ data class RuleEngineState(
     val lastLauncherGesture: GuideOverlayType? = null,
     val launcherSearchReversed: Boolean = false,
     val searchAutofillAttempted: Boolean = false,
+    val youtubeSearchSubmitted: Boolean = false,
     val sawVideoCallButton: Boolean = false,
 )
 
@@ -70,6 +71,7 @@ object RuleEngine {
         contactName: String,
         launcherPackages: Set<String>,
         state: RuleEngineState,
+        preferNepali: Boolean = false,
     ): RuleDecision {
         val pkg = snapshot.packageName
         if (pkg.isBlank()) {
@@ -78,43 +80,58 @@ object RuleEngine {
 
         // Case 1: Target app (WhatsApp)
         if (pkg == flow.targetPackage) {
-            return evaluateWhatsApp(snapshot, flow, contactName.trim(), state)
+            return evaluateWhatsApp(snapshot, flow, contactName.trim(), state, preferNepali)
         }
 
         // Case 2: Launcher (Home Screen or App Drawer)
         val isLauncher = pkg in launcherPackages || pkg in KnownLauncherPackages.all
         if (isLauncher) {
-            return evaluateLauncher(snapshot, flow, state)
+            return evaluateLauncher(
+                snapshot = snapshot,
+                flow = flow,
+                state = state,
+                targetAppLabel = "WhatsApp",
+                homeStepId = STEP_HOME_OPEN_DRAWER,
+                scrollStepId = STEP_DRAWER_SCROLL,
+                tapStepId = STEP_DRAWER_TAP_WHATSAPP,
+                preferNepali = preferNepali,
+            )
         }
 
-        // Case 3: Unexpected app (Deviation recovery via LLM will be added in Milestone 4)
+        // Case 3: Unexpected app (Deviation recovery via LLM)
         return RuleDecision.Waiting(
             statusMessage = "Paused in $pkg. Return to Home or WhatsApp to continue.",
             updatedState = state,
         )
     }
 
-    private fun evaluateLauncher(
+    internal fun evaluateLauncher(
         snapshot: UiScreenSnapshot,
         flow: TaskFlow,
         state: RuleEngineState,
+        targetAppLabel: String = "WhatsApp",
+        homeStepId: String = STEP_HOME_OPEN_DRAWER,
+        scrollStepId: String = STEP_DRAWER_SCROLL,
+        tapStepId: String = STEP_DRAWER_TAP_WHATSAPP,
+        preferNepali: Boolean = false,
     ): RuleDecision {
-        // Step 3: If WhatsApp icon is already visible anywhere on Home or App Drawer, highlight it!
-        val tapWhatsAppStep = flow.stepById(STEP_DRAWER_TAP_WHATSAPP)
-        if (tapWhatsAppStep != null) {
-            val whatsAppNode = findBestMatch(
+        // Step 3: If target app icon is already visible anywhere on Home or App Drawer, highlight it!
+        val tapAppStep = flow.stepById(tapStepId)
+        if (tapAppStep != null) {
+            val appNode = findBestMatch(
                 nodes = snapshot.nodes,
-                matcher = tapWhatsAppStep.targetMatcher,
+                matcher = tapAppStep.targetMatcher,
                 screenWidth = snapshot.screenWidth,
                 screenHeight = snapshot.screenHeight,
                 excludeBottomNav = false,
             )
-            if (whatsAppNode != null) {
+            if (appNode != null) {
+                val speak = GuideSpeech.tapAppIcon(targetAppLabel, preferNepali)
                 return RuleDecision.ShowGuide(
-                    step = tapWhatsAppStep,
-                    targetNode = whatsAppNode,
-                    overlayType = tapWhatsAppStep.overlayType,
-                    speakText = tapWhatsAppStep.instructionText,
+                    step = tapAppStep.copy(instructionText = speak),
+                    targetNode = appNode,
+                    overlayType = tapAppStep.overlayType,
+                    speakText = speak,
                     updatedState = state,
                 )
             }
@@ -139,18 +156,23 @@ object RuleEngine {
         }
 
         if (browseAxis != null) {
-            val scrollStep = flow.stepById(STEP_DRAWER_SCROLL)
-                ?: return RuleDecision.Waiting("Swipe through the visible apps to find WhatsApp.", updatedState = state)
+            val scrollStep = flow.stepById(scrollStepId)
+                ?: return RuleDecision.Waiting(
+                    "Swipe through the visible apps to find $targetAppLabel.",
+                    updatedState = state,
+                )
             val nextGesture = chooseLauncherGesture(
                 snapshot = snapshot,
                 labels = labels,
                 axis = browseAxis,
                 state = state,
+                targetLabelLower = targetAppLabel.lowercase(),
             )
             if (nextGesture == null) {
+                val notFoundSpeak = GuideSpeech.launcherNotFoundOnPage(targetAppLabel, preferNepali)
                 return RuleDecision.Waiting(
                     statusMessage = "I checked both directions on this launcher page. Try another home page or open the app list.",
-                    speakText = "I could not find WhatsApp on this page. Try another home page or open the app list.",
+                    speakText = notFoundSpeak,
                     updatedState = state.copy(
                         sawAppDrawer = browseAxis == ScrollAxis.VERTICAL,
                         lastLauncherLabels = labels,
@@ -169,27 +191,29 @@ object RuleEngine {
                 lastLauncherGesture = nextGesture,
                 launcherSearchReversed = state.launcherSearchReversed || reachedEnd,
             )
+            val gestureSpeak = GuideSpeech.launcherGesture(nextGesture, targetAppLabel, preferNepali)
             val dynamicStep = scrollStep.copy(
                 overlayType = nextGesture,
-                instructionText = launcherInstruction(nextGesture),
+                instructionText = gestureSpeak,
             )
             return RuleDecision.ShowGuide(
                 step = dynamicStep,
                 targetNode = null,
                 overlayType = nextGesture,
-                speakText = dynamicStep.instructionText,
+                speakText = gestureSpeak,
                 updatedState = updatedState,
             )
         }
 
         // Step 1: Home Screen -> Swipe up to open a drawer before falling back to home pages.
-        val homeStep = flow.stepById(STEP_HOME_OPEN_DRAWER)
+        val homeStep = flow.stepById(homeStepId)
             ?: return RuleDecision.Waiting("Swipe up to open apps.", updatedState = state)
+        val homeSpeak = GuideSpeech.homeOpenDrawer(targetAppLabel, preferNepali)
         return RuleDecision.ShowGuide(
-            step = homeStep,
+            step = homeStep.copy(instructionText = homeSpeak),
             targetNode = null,
             overlayType = homeStep.overlayType,
-            speakText = homeStep.instructionText,
+            speakText = homeSpeak,
             updatedState = state.copy(
                 sawAppDrawer = false,
                 homeSwipeAttempted = true,
@@ -205,11 +229,12 @@ object RuleEngine {
         flow: TaskFlow,
         contactName: String,
         state: RuleEngineState,
+        preferNepali: Boolean,
     ): RuleDecision {
         // Check if video call has already started after user tapped the Video Call button
         if (state.sawVideoCallButton && isActiveCallScreen(snapshot)) {
             return RuleDecision.Completed(
-                speakText = "Great job! You started a video call with $contactName.",
+                speakText = GuideSpeech.whatsAppCompleted(contactName, preferNepali),
                 updatedState = state,
             )
         }
@@ -218,11 +243,12 @@ object RuleEngine {
         val videoCallStep = flow.stepById(STEP_TAP_VIDEO_CALL)
         val videoCallNode = findVideoCallButton(snapshot, videoCallStep?.targetMatcher)
         if (videoCallNode != null && videoCallStep != null) {
+            val speak = GuideSpeech.whatsAppTapVideoCall(contactName, preferNepali)
             return RuleDecision.ShowGuide(
-                step = videoCallStep,
+                step = videoCallStep.copy(instructionText = speak),
                 targetNode = videoCallNode,
                 overlayType = videoCallStep.overlayType,
-                speakText = videoCallStep.instructionText,
+                speakText = speak,
                 updatedState = state.copy(sawVideoCallButton = true),
             )
         }
@@ -233,7 +259,8 @@ object RuleEngine {
         }
 
         // Step 4a / 4b-followup: Look for contact row in WhatsApp Chats or filtered Search results
-        val tapContactStep = if (searchActive || state.searchAutofillAttempted) {
+        val isFiltered = searchActive || state.searchAutofillAttempted
+        val tapContactStep = if (isFiltered) {
             flow.stepById(STEP_TAP_FILTERED_CONTACT) ?: flow.stepById(STEP_TAP_CONTACT)
         } else {
             flow.stepById(STEP_TAP_CONTACT)
@@ -245,11 +272,12 @@ object RuleEngine {
             screenHeight = snapshot.screenHeight,
         )
         if (contactNode != null && tapContactStep != null) {
+            val speak = GuideSpeech.whatsAppTapContact(contactName, filtered = isFiltered, nepali = preferNepali)
             return RuleDecision.ShowGuide(
-                step = tapContactStep,
+                step = tapContactStep.copy(instructionText = speak),
                 targetNode = contactNode,
                 overlayType = tapContactStep.overlayType,
-                speakText = tapContactStep.instructionText,
+                speakText = speak,
                 updatedState = state,
             )
         }
@@ -262,7 +290,7 @@ object RuleEngine {
         if (noResultsVisible) {
             return RuleDecision.Waiting(
                 statusMessage = "No WhatsApp chat found for \"$contactName\".",
-                speakText = "I could not find $contactName in WhatsApp. Please check the spelling.",
+                speakText = GuideSpeech.whatsAppNoResults(contactName, preferNepali),
                 updatedState = state.copy(searchAutofillAttempted = false),
             )
         }
@@ -272,11 +300,12 @@ object RuleEngine {
         val searchBarNode = findSearchBarNode(snapshot, autofillStep?.targetMatcher)
         if (searchBarNode != null && autofillStep != null) {
             if (!state.searchAutofillAttempted && !searchActive) {
+                val speak = GuideSpeech.whatsAppAutofillSearch(contactName, preferNepali)
                 return RuleDecision.ShowGuide(
-                    step = autofillStep,
+                    step = autofillStep.copy(instructionText = speak),
                     targetNode = searchBarNode,
                     overlayType = autofillStep.overlayType,
-                    speakText = autofillStep.instructionText,
+                    speakText = speak,
                     shouldAutofill = autofillStep.actionType == StepActionType.AUTOFILL_SEARCH,
                     autofillQuery = autofillStep.autofillQuery ?: contactName,
                     updatedState = state.copy(searchAutofillAttempted = true),
@@ -289,11 +318,12 @@ object RuleEngine {
                 )
             }
             // Autofill was already attempted once and search isn't filled yet -> keep highlight gently
+            val manualSpeak = GuideSpeech.whatsAppTapSearchManually(contactName, preferNepali)
             return RuleDecision.ShowGuide(
-                step = autofillStep,
+                step = autofillStep.copy(instructionText = manualSpeak),
                 targetNode = searchBarNode,
                 overlayType = GuideOverlayType.HIGHLIGHT_RECT,
-                speakText = "Tap the blinking search bar to search for $contactName.",
+                speakText = manualSpeak,
                 shouldAutofill = false,
                 updatedState = state,
             )
@@ -407,6 +437,7 @@ object RuleEngine {
         labels: List<LauncherLabelSnapshot>,
         axis: ScrollAxis,
         state: RuleEngineState,
+        targetLabelLower: String,
     ): GuideOverlayType? {
         val previousGesture = state.lastLauncherGesture?.takeIf { gestureAxis(it) == axis }
         val movement = hasLauncherMovement(snapshot, labels, state.lastLauncherLabels)
@@ -422,7 +453,7 @@ object RuleEngine {
             }
         }
 
-        val alphabeticalGesture = alphabeticalGesture(labels, axis)
+        val alphabeticalGesture = alphabeticalGesture(labels, axis, targetLabelLower)
         return when {
             alphabeticalGesture != null -> alphabeticalGesture
             movement && snapshot.isScrollEvent ->
@@ -435,6 +466,7 @@ object RuleEngine {
     private fun alphabeticalGesture(
         labels: List<LauncherLabelSnapshot>,
         axis: ScrollAxis,
+        targetLabelLower: String,
     ): GuideOverlayType? {
         if (labels.size < MIN_ALPHABETICAL_LABELS) return null
         val names = labels.map { it.name.lowercase() }
@@ -444,7 +476,7 @@ object RuleEngine {
 
         val lowest = if (ascending) names.first() else names.last()
         val highest = if (ascending) names.last() else names.first()
-        val target = WHATSAPP_LABEL
+        val target = targetLabelLower
         val forward = when {
             target > highest -> true
             target < lowest -> false
@@ -533,14 +565,6 @@ object RuleEngine {
         GuideOverlayType.SCROLL_DOWN, GuideOverlayType.SCROLL_UP -> ScrollAxis.VERTICAL
         GuideOverlayType.SWIPE_LEFT, GuideOverlayType.SWIPE_RIGHT -> ScrollAxis.HORIZONTAL
         else -> null
-    }
-
-    private fun launcherInstruction(gesture: GuideOverlayType) = when (gesture) {
-        GuideOverlayType.SCROLL_DOWN -> "Swipe up on the app list to scroll down toward WhatsApp."
-        GuideOverlayType.SCROLL_UP -> "Swipe down on the app list to scroll up toward WhatsApp."
-        GuideOverlayType.SWIPE_LEFT -> "Swipe left to see the next home screen page and look for WhatsApp."
-        GuideOverlayType.SWIPE_RIGHT -> "Swipe right to return to the previous home screen page and look for WhatsApp."
-        else -> "Swipe through the visible apps to find WhatsApp."
     }
 
     private fun isActiveCallScreen(snapshot: UiScreenSnapshot): Boolean =
@@ -722,7 +746,6 @@ object RuleEngine {
     private const val MIN_HOME_PAGE_LABELS = 2
     private const val MIN_ALPHABETICAL_LABELS = 4
     private const val MAX_APP_LABEL_LENGTH = 40
-    private const val WHATSAPP_LABEL = "whatsapp"
     private val NON_APP_LABELS = setOf(
         "search apps",
         "find apps",

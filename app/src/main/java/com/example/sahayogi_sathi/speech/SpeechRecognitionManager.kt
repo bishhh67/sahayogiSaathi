@@ -187,9 +187,17 @@ object ConfirmationResponseParser {
 
     private val punctuation = Regex("[^\\p{L}\\p{M}\\p{N}]+")
     private val contractions = Regex("\\bdon['’]?t\\b", RegexOption.IGNORE_CASE)
-    private val negativePhrases = listOf("no", "do not call", "cancel", "stop", "wrong", "hoina", "होइन")
+    private val negativePhrases = listOf(
+        "no", "do not call", "cancel", "stop", "wrong",
+        "hoina", "haina", "nagara", "rok", "roka", "banda gara", "chorda",
+        "होइन", "हैन", "नगर", "रोक", "बन्द गर", "छोड",
+    )
     private val unclearPhrases = listOf("maybe", "not sure", "do not know", "i do not know")
-    private val positivePhrases = listOf("yes", "yeah", "okay", "ok", "sure", "call", "हो", "huncha")
+    private val positivePhrases = listOf(
+        "yes", "yeah", "okay", "ok", "sure", "call",
+        "ho", "huncha", "hunchha", "hajur", "thikai cha", "tik cha", "gara",
+        "हो", "हुन्छ", "हजुर", "ठीक छ", "गर",
+    )
 
     fun parse(alternatives: List<String>): ConfirmationResponse {
         val normalized = alternatives.map(::normalize)
@@ -233,8 +241,25 @@ object VoiceGoalParser {
     private val multipleSpaces = Regex("\\s+")
 
     fun extractContactName(utterance: String): String {
-        var contact = utterance.trim()
-            .trim('"', '\'')
+        // First delegate Nepali/Romanized Nepali sentences (e.g., "Babu mero nati Kevin lai call gardeuna")
+        // so both the manual mic button and the always-on voice bubble share the same clean extraction.
+        val trimmed = utterance.trim().trim('"', '\'')
+        val lower = trimmed.lowercase(Locale.ROOT)
+        val hasNepaliContext = lower.contains("lai") ||
+            lower.contains("mero") ||
+            lower.contains("nati") ||
+            lower.contains("gar") ||
+            lower.contains("babu") ||
+            lower.contains("sathi") ||
+            lower.contains("sikaideu") ||
+            trimmed.any { it in '\u0900'..'\u097F' }
+        if (hasNepaliContext) {
+            val nepaliExtracted = com.example.sahayogi_sathi.voice.NepaliIntentParser
+                .extractContactNamePublic(trimmed)
+            if (nepaliExtracted.isNotBlank()) return nepaliExtracted
+        }
+
+        var contact = trimmed
             .replace(contractions, " ")
             .replace(punctuation, " ")
             .replace(callPrefix, "")

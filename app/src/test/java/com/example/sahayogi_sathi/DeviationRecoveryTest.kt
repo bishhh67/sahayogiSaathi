@@ -120,6 +120,24 @@ class DeviationRecoveryTest {
     }
 
     @Test
+    fun englishLlmSpeechIsReplacedWithLocalNepaliGuidance() {
+        val action = RecoveryActionParser.parse(
+            """
+                {"status":"RECOVER","speak":"Tap Back and open WhatsApp.","overlayType":"NONE",
+                 "targetNodeId":null,"fallbackBounds":null,"autofillText":null,"reason":"Wrong app"}
+            """.trimIndent(),
+        )
+
+        val sanitized = LlmRecoveryClient.ensureNepaliSpeech(
+            action = action,
+            nepaliFallback = "पछाडि थिच्नुहोस्।",
+        )
+
+        assertEquals("पछाडि थिच्नुहोस्।", sanitized.speak)
+        assertEquals(RecoveryStatus.RECOVER, sanitized.status)
+    }
+
+    @Test
     fun recoveryParserExtractsJsonFromMarkdownFence() {
         val raw = """
             ```json

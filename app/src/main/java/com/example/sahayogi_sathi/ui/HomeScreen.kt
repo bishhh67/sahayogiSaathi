@@ -69,6 +69,7 @@ fun HomeScreen(
     onChooseContact: (PhoneContact) -> Unit,
     onRejectContact: () -> Unit,
     onStartGuidedCall: () -> Unit,
+    onStartYouTubeBhajan: () -> Unit,
     onRepeatInstruction: () -> Unit,
     onStopGuidance: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -265,6 +266,18 @@ fun HomeScreen(
                 ) {
                     Text(
                         text = stringResource(R.string.home_start_guided),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onStartYouTubeBhajan,
+                    enabled = isServiceConnected && contactResolution == ContactResolutionState.Idle,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_start_youtube_bhajan),
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }

@@ -95,6 +95,30 @@ object AccessibilityActionExecutor {
         return AutofillResult.ExpandedOnly("Search bar opened, but editable field did not appear in time")
     }
 
+    /**
+     * Submits the currently focused/visible editable search field using Android 11+
+     * [AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER].
+     */
+    fun submitSearchWithImeEnter(
+        service: AccessibilityService,
+        targetSnapshot: UiNodeSnapshot,
+    ): Boolean {
+        val node = findEditableSearchNode(service, targetSnapshot) ?: return false
+        return try {
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val submitted = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            if (submitted) {
+                Log.i(TAG, "Submitted search field via ACTION_IME_ENTER")
+            }
+            submitted
+        } catch (e: Exception) {
+            Log.w(TAG, "ACTION_IME_ENTER failed: ${e.message}")
+            false
+        } finally {
+            recycleIfNeeded(node)
+        }
+    }
+
     private suspend fun setTextWithFallback(
         service: AccessibilityService,
         targetSnapshot: UiNodeSnapshot,

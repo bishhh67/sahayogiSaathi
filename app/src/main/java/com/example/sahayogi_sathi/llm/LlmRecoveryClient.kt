@@ -5,10 +5,13 @@ import android.util.Log
 import com.example.sahayogi_sathi.BuildConfig
 import com.example.sahayogi_sathi.engine.DeviationEvent
 import com.example.sahayogi_sathi.engine.DeviationType
+import com.example.sahayogi_sathi.engine.GuideSpeech
 import com.example.sahayogi_sathi.model.GuideOverlayType
 import com.example.sahayogi_sathi.model.RecoveryAction
 import com.example.sahayogi_sathi.model.RecoveryActionParser
 import com.example.sahayogi_sathi.model.RecoveryStatus
+import com.example.sahayogi_sathi.voice.ParsedVoiceIntent
+import com.example.sahayogi_sathi.voice.VoiceIntentType
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -75,13 +78,14 @@ class LlmRecoveryClient(
         goal: String,
         deviation: DeviationEvent,
         lastInstruction: String,
+        preferNepali: Boolean = false,
     ): RecoveryResult {
         val startedAtMs = SystemClock.elapsedRealtime()
         if (BuildConfig.DEBUG) {
             Log.d(
                 TAG,
                 "llm_call_start_elapsed_ms=$startedAtMs provider=${config.provider} " +
-                    "model=${config.model} configured=${config.isConfigured}",
+                    "model=${config.model} configured=${config.isConfigured} preferNepali=$preferNepali",
             )
         }
         return withContext(Dispatchers.IO) {
@@ -89,22 +93,30 @@ class LlmRecoveryClient(
                 if (!config.isConfigured) {
                     Log.i(TAG, "LLM_API_KEY not configured; returning local fallback recovery action")
                     return@withContext RecoveryResult(
-                        action = buildLocalFallback(deviation),
+                        action = buildLocalFallback(deviation, preferNepali),
                         source = LOCAL_FALLBACK_SOURCE,
                         usedFallback = true,
                     )
                 }
 
-                val prompt = RecoveryPromptBuilder.build(goal, deviation, lastInstruction)
+                val prompt = RecoveryPromptBuilder.build(goal, deviation, lastInstruction, preferNepali)
                 try {
                     val rawResponseText = when (config.provider) {
                         LlmProvider.GEMINI -> callGemini(prompt)
                         LlmProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(prompt)
                     }
                     val parsed = RecoveryActionParser.parse(rawResponseText)
+                    val spokenAction = if (preferNepali) {
+                        ensureNepaliSpeech(
+                            action = parsed,
+                            nepaliFallback = buildLocalFallback(deviation, preferNepali = true).speak,
+                        )
+                    } else {
+                        parsed
+                    }
                     Log.i(TAG, "LLM recovery succeeded via ${config.provider}: status=${parsed.status}")
                     RecoveryResult(
-                        action = parsed,
+                        action = spokenAction,
                         source = "LLM (${config.provider.name})",
                         usedFallback = false,
                     )
@@ -116,7 +128,7 @@ class LlmRecoveryClient(
                         e,
                     )
                     RecoveryResult(
-                        action = buildLocalFallback(deviation),
+                        action = buildLocalFallback(deviation, preferNepali),
                         source = LOCAL_FALLBACK_SOURCE,
                         usedFallback = true,
                     )
@@ -128,7 +140,7 @@ class LlmRecoveryClient(
                         e,
                     )
                     RecoveryResult(
-                        action = buildLocalFallback(deviation),
+                        action = buildLocalFallback(deviation, preferNepali),
                         source = LOCAL_FALLBACK_SOURCE,
                         usedFallback = true,
                     )
@@ -146,12 +158,40 @@ class LlmRecoveryClient(
         }
     }
 
+    /**
+     * Fallback structured Nepali/English voice intent extraction via Gemini.
+     * Called strictly when local [com.example.sahayogi_sathi.voice.NepaliIntentParser]
+     * cannot confidently match a spoken command.
+     */
+    suspend fun parseVoiceIntent(transcript: String): ParsedVoiceIntent? = withContext(Dispatchers.IO) {
+        if (!config.isConfigured || transcript.isBlank()) return@withContext null
+        try {
+            val prompt = RecoveryPrompt(
+                systemPrompt = VOICE_INTENT_SYSTEM_PROMPT,
+                userPrompt = JSONObject().put("transcript", transcript).toString(),
+            )
+            val rawResponseText = when (config.provider) {
+                LlmProvider.GEMINI -> callGemini(prompt)
+                LlmProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(prompt)
+            }
+            val parsed = parseVoiceIntentJson(rawResponseText, transcript)
+            Log.i(TAG, "Voice intent via ${config.provider}: type=${parsed?.type} target=${parsed?.targetContact} query=${parsed?.query}")
+            parsed
+        } catch (e: LlmHttpException) {
+            val safeBody = sanitizeSecrets(e.responseBody, config.apiKey)
+            Log.e(TAG, "Voice intent HTTP error: status=${e.statusCode} body=$safeBody")
+            null
+        } catch (e: Exception) {
+            val safeMessage = sanitizeSecrets(e.message.orEmpty(), config.apiKey)
+            Log.e(TAG, "Voice intent failed (${e.javaClass.simpleName}): $safeMessage")
+            null
+        }
+    }
+
     private fun callGemini(prompt: RecoveryPrompt): String {
         val endpoint = config.baseUrl.ifBlank {
             "https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent"
         }
-        val separator = if (endpoint.contains('?')) '&' else '?'
-        val urlWithKey = "$endpoint${separator}key=${config.apiKey}"
 
         val body = JSONObject().apply {
             put("systemInstruction", JSONObject().apply {
@@ -173,7 +213,11 @@ class LlmRecoveryClient(
             })
         }
 
-        val responseJson = postJson(urlWithKey, body.toString(), headers = emptyMap())
+        val responseJson = postJson(
+            endpoint = endpoint,
+            payload = body.toString(),
+            headers = mapOf("x-goog-api-key" to config.apiKey),
+        )
         return extractGeminiText(responseJson)
     }
 
@@ -244,13 +288,17 @@ class LlmRecoveryClient(
     /**
      * Builds local recovery guidance when the API is unavailable or not configured.
      */
-    internal fun buildLocalFallback(deviation: DeviationEvent): RecoveryAction {
-        val friendlyAppName = friendlyAppLabel(deviation.actualPackage)
+    internal fun buildLocalFallback(
+        deviation: DeviationEvent,
+        preferNepali: Boolean = false,
+    ): RecoveryAction {
+        val actualAppName = friendlyAppLabel(deviation.actualPackage)
+        val expectedAppName = friendlyAppLabel(deviation.expectedPackage)
         val speakText = when (deviation.type) {
             DeviationType.WRONG_PACKAGE ->
-                "You opened $friendlyAppName by mistake. Tap Back to return, then we will open WhatsApp."
+                GuideSpeech.wrongAppFallback(actualAppName, expectedAppName, preferNepali)
             DeviationType.UNEXPECTED_SCREEN ->
-                "This screen looks different than expected. Tap Back to return to the chat list."
+                GuideSpeech.unexpectedScreenFallback(expectedAppName, preferNepali)
         }
 
         return RecoveryAction(
@@ -265,6 +313,7 @@ class LlmRecoveryClient(
     }
 
     private fun friendlyAppLabel(packageName: String): String = when {
+        packageName.contains("whatsapp", ignoreCase = true) -> "WhatsApp"
         packageName.contains("facebook", ignoreCase = true) -> "Facebook"
         packageName.contains("youtube", ignoreCase = true) -> "YouTube"
         packageName.contains("chrome", ignoreCase = true) -> "Chrome"
@@ -280,6 +329,81 @@ class LlmRecoveryClient(
         private const val READ_TIMEOUT_MS = 12_000
         internal const val LOCAL_FALLBACK_SOURCE = "Local guidance"
         private val QUERY_KEY_PATTERN = Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE)
+        private val VOICE_INTENT_SYSTEM_PROMPT = """
+            You are Sahayogi Sathi, a Nepali voice assistant for elderly Android users.
+            Input JSON contains a speech transcript from Android STT in Devanagari Nepali, Romanized Nepali,
+            English, OR noisy Hindi-phonetic misrecognitions of Nepali speech.
+            Return ONLY valid JSON matching this exact schema:
+            {
+              "intent": "WHATSAPP_CALL | YOUTUBE_SEARCH_PLAY | UNKNOWN",
+              "target": "short English/ASCII contact name or null",
+              "query": "short English/ASCII YouTube search query (1-3 words max) or null",
+              "speak_ne": "Short friendly confirmation question in Devanagari Nepali"
+            }
+            Rules:
+            - Respond with JSON ONLY. No markdown, no extra text.
+            - CRITICAL: "target" and "query" MUST ALWAYS be clean English/ASCII letters only (NEVER Devanagari,
+              NEVER full sentences, NEVER filler words like lai, ma, mah, garna, sikaideu, search, call, gardeuna).
+            - Understand noisy STT phonetics:
+              - "maine mein bhojan aur sar ne sikhai" -> sounds like "malai youtube ma bhajan search garna sikaideu"
+                -> intent="YOUTUBE_SEARCH_PLAY", target=null, query="bhajan".
+              - "mero nati kevin lai call gardeuna"
+                -> intent="WHATSAPP_CALL", target="Kevin", query=null.
+              - "babu mero nati kushal mishra lai call garna sikai deuna"
+                -> intent="WHATSAPP_CALL", target="Kushal Mishra", query=null.
+            - For calls, remove wake words, possessives, and relationship terms such as "mero", "nati",
+              "grandson", and "my". The target is only the person's actual name before "lai"/"call".
+            - If the utterance is unrelated or unclear, set intent="UNKNOWN", target=null, query=null, speak_ne="मैले बुझिनँ, फेरि भन्नुहोस्।".
+        """.trimIndent()
+
+        internal fun parseVoiceIntentJson(
+            rawText: String,
+            rawTranscript: String = "",
+        ): ParsedVoiceIntent? = try {
+            val cleaned = RecoveryActionParser.extractJsonObject(rawText)
+            val obj = JSONObject(cleaned)
+            val intentType = runCatching {
+                VoiceIntentType.valueOf(obj.optString("intent", "UNKNOWN").trim().uppercase())
+            }.getOrDefault(VoiceIntentType.UNKNOWN)
+            val rawTarget = obj.optString("target", "").trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val rawQuery = obj.optString("query", "").trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+            val speakNe = obj.optString("speak_ne", "").trim()
+                .takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+
+            val transcriptTarget = if (
+                intentType == VoiceIntentType.WHATSAPP_CALL && rawTranscript.isNotBlank()
+            ) {
+                com.example.sahayogi_sathi.voice.NepaliIntentParser
+                    .extractContactNamePublic(rawTranscript)
+                    .takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val target = transcriptTarget
+                ?: rawTarget
+                    ?.let(com.example.sahayogi_sathi.voice.EnglishSearchNormalizer::toEnglishContact)
+                    ?.takeIf { it.isNotBlank() }
+            val query = rawQuery?.let(com.example.sahayogi_sathi.voice.EnglishSearchNormalizer::toEnglishQuery)
+                ?.takeIf { it.isNotBlank() }
+
+            ParsedVoiceIntent(
+                type = intentType,
+                targetContact = target,
+                query = query,
+                speakNe = speakNe,
+                confidence = if (intentType != VoiceIntentType.UNKNOWN) 0.85f else 0f,
+                source = "llm",
+                rawTranscript = rawTranscript,
+            )
+        } catch (e: Exception) {
+            try {
+                Log.w(TAG, "Failed to parse voice intent JSON: ${e.message}")
+            } catch (_: RuntimeException) {
+            }
+            null
+        }
 
         internal fun extractGeminiText(responseJson: String): String {
             val root = JSONObject(responseJson)
@@ -313,6 +437,18 @@ class LlmRecoveryClient(
                 sanitized = sanitized.replace(apiKey, "<REDACTED>")
             }
             return sanitized
+        }
+
+        internal fun ensureNepaliSpeech(
+            action: RecoveryAction,
+            nepaliFallback: String,
+        ): RecoveryAction {
+            if (action.speak.none { it in 'a'..'z' || it in 'A'..'Z' }) return action
+            try {
+                Log.w(TAG, "LLM recovery speech was not Nepali; using local Nepali guidance")
+            } catch (_: RuntimeException) {
+            }
+            return action.copy(speak = nepaliFallback)
         }
     }
 }

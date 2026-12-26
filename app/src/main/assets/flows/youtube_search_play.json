@@ -1,0 +1,80 @@
+{
+  "id": "youtube_search_play",
+  "title": "Play on YouTube",
+  "targetPackage": "com.google.android.youtube",
+  "steps": [
+    {
+      "id": "home_open_drawer",
+      "expectedScreen": "HOME",
+      "overlayType": "SWIPE_UP",
+      "actionType": "WAIT_FOR_USER",
+      "instructionText": "Swipe up from the bottom of the screen to open your apps and find YouTube."
+    },
+    {
+      "id": "drawer_scroll_for_youtube",
+      "expectedScreen": "APP_DRAWER",
+      "overlayType": "SCROLL_DOWN",
+      "actionType": "WAIT_FOR_USER",
+      "instructionText": "Swipe up on the app list to scroll down toward YouTube."
+    },
+    {
+      "id": "drawer_tap_youtube",
+      "expectedScreen": "APP_DRAWER",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "targetMatcher": {
+        "textContains": ["YouTube"],
+        "descContains": ["YouTube"],
+        "clickablePreferred": true
+      },
+      "instructionText": "Tap the blinking YouTube icon."
+    },
+    {
+      "id": "youtube_tap_search",
+      "expectedScreen": "YOUTUBE_HOME",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "targetMatcher": {
+        "descContains": ["Search"],
+        "textContains": ["Search YouTube", "Search"],
+        "viewIdContains": ["menu_item_1", "search_button", "search_bar", "search_edit_text", "search"],
+        "clickablePreferred": true
+      },
+      "instructionText": "Tap the blinking Search icon at the top right of YouTube."
+    },
+    {
+      "id": "youtube_autofill_search",
+      "expectedScreen": "YOUTUBE_SEARCH_INPUT",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "AUTOFILL_SEARCH",
+      "targetMatcher": {
+        "editablePreferred": true,
+        "textContains": ["Search YouTube", "Search"],
+        "descContains": ["Search"],
+        "viewIdContains": ["search_edit_text", "search_src_text", "search_input", "search"]
+      },
+      "autofillQuery": "{query}",
+      "instructionText": "I will type {query} in the YouTube search bar for you."
+    },
+    {
+      "id": "youtube_tap_suggestion",
+      "expectedScreen": "YOUTUBE_SEARCH_SUGGESTIONS",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "targetMatcher": {
+        "textContains": ["{query}"],
+        "descContains": ["{query}"],
+        "clickablePreferred": true,
+        "excludeEditable": true
+      },
+      "instructionText": "Tap on {query} in the list to search."
+    },
+    {
+      "id": "youtube_tap_first_result",
+      "expectedScreen": "YOUTUBE_SEARCH_RESULTS",
+      "overlayType": "HIGHLIGHT_RECT",
+      "actionType": "WAIT_FOR_USER",
+      "instructionText": "Now tap the blinking video at the top to play {query}."
+    }
+  ]
+}

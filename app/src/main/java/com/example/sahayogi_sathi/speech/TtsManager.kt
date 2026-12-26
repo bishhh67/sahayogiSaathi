@@ -23,9 +23,19 @@ class TtsManager(context: Context) {
     private var tts: TextToSpeech? = null
     private var pendingUtterance: PendingUtterance? = null
     private var isReady = false
+    private var isNepaliVoiceActive = false
+    private var speakingStateListener: ((Boolean) -> Unit)? = null
     private val requestedAtByUtterance = ConcurrentHashMap<String, Long>()
     private val startedAtByUtterance = ConcurrentHashMap<String, Long>()
     private val completionByUtterance = ConcurrentHashMap<String, () -> Unit>()
+
+    /** True when the installed TTS engine actively selected a `ne-NP` / Nepali voice. */
+    val hasNepaliVoice: Boolean
+        get() = isNepaliVoiceActive
+
+    fun setOnSpeakingChangedListener(listener: ((Boolean) -> Unit)?) {
+        speakingStateListener = listener
+    }
 
     init {
         initialize()
@@ -55,19 +65,24 @@ class TtsManager(context: Context) {
     private fun configureEngine() {
         val engine = tts ?: return
 
-        val languageResult = selectEnglishLocale(engine)
+        val languageResult = selectPreferredLocale(engine)
         if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
             languageResult == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
-            Log.w(TAG, "English TTS voice data missing or unsupported (code=$languageResult)")
+            Log.w(TAG, "TTS voice data missing or unsupported (code=$languageResult)")
             return
         }
 
-        engine.setSpeechRate(DEFAULT_SPEECH_RATE)
+        val speechRate = if (isNepaliVoiceActive) NEPALI_SPEECH_RATE else ENGLISH_SPEECH_RATE
+        engine.setSpeechRate(speechRate)
         engine.setPitch(1.0f)
         engine.setOnUtteranceProgressListener(createUtteranceProgressListener())
         isReady = true
-        Log.i(TAG, "TtsManager ready (rate=$DEFAULT_SPEECH_RATE)")
+        Log.i(
+            TAG,
+            "TtsManager ready (rate=$speechRate nepaliVoice=$isNepaliVoiceActive " +
+                "voice=${engine.voice?.name} locale=${engine.voice?.locale} quality=${engine.voice?.quality})",
+        )
 
         pendingUtterance?.let { queued ->
             pendingUtterance = null
@@ -75,8 +90,36 @@ class TtsManager(context: Context) {
         }
     }
 
+    private fun selectPreferredLocale(engine: TextToSpeech): Int {
+        // Check Nepali voice pack first (optional on Poco M2; falls back calmly to English).
+        val nepaliLocale = Locale.forLanguageTag("ne-NP")
+        val nepaliResult = engine.isLanguageAvailable(nepaliLocale)
+        if (nepaliResult >= TextToSpeech.LANG_COUNTRY_AVAILABLE) {
+            val hasInstalledNepali = engine.voices
+                .orEmpty()
+                .any { it.locale.language == "ne" && !it.isNetworkConnectionRequired }
+            if (hasInstalledNepali) {
+                val applied = engine.setLanguage(nepaliLocale)
+                if (applied >= TextToSpeech.LANG_AVAILABLE) {
+                    val offlineNepali = engine.voices
+                        .orEmpty()
+                        .filter { it.locale.language == "ne" && !it.isNetworkConnectionRequired }
+                        .maxByOrNull { it.quality }
+                    if (offlineNepali != null) {
+                        engine.voice = offlineNepali
+                    }
+                    isNepaliVoiceActive = true
+                    Log.i(TAG, "Selected offline Nepali TTS voice: ${engine.voice?.name}")
+                    return applied
+                }
+            }
+        }
+        isNepaliVoiceActive = false
+        return selectEnglishLocale(engine)
+    }
+
     private fun selectEnglishLocale(engine: TextToSpeech): Int {
-        val candidates = listOf(Locale.US, Locale.UK, Locale.ENGLISH)
+        val candidates = listOf(Locale.forLanguageTag("en-IN"), Locale.US, Locale.UK, Locale.ENGLISH)
         var bestResult = TextToSpeech.LANG_NOT_SUPPORTED
         for (locale in candidates) {
             val result = engine.setLanguage(locale)
@@ -143,6 +186,7 @@ class TtsManager(context: Context) {
             val startedAtMs = SystemClock.elapsedRealtime()
             val requestedAtMs = utteranceId?.let(requestedAtByUtterance::get) ?: return
             startedAtByUtterance[utteranceId] = startedAtMs
+            mainHandler.post { speakingStateListener?.invoke(true) }
             if (BuildConfig.DEBUG) {
                 Log.d(
                     TAG,
@@ -152,17 +196,25 @@ class TtsManager(context: Context) {
         }
 
         override fun onDone(utteranceId: String?) {
-            logUtteranceEnd(utteranceId, "speech_end")?.let { completion ->
-                mainHandler.post { completion() }
+            val completion = logUtteranceEnd(utteranceId, "speech_end")
+            mainHandler.post {
+                if (requestedAtByUtterance.isEmpty()) speakingStateListener?.invoke(false)
+                completion?.invoke()
             }
         }
 
         override fun onError(utteranceId: String?) {
             logUtteranceEnd(utteranceId, "speech_error")
+            mainHandler.post {
+                if (requestedAtByUtterance.isEmpty()) speakingStateListener?.invoke(false)
+            }
         }
 
         override fun onStop(utteranceId: String?, interrupted: Boolean) {
             logUtteranceEnd(utteranceId, "speech_stopped interrupted=$interrupted")
+            mainHandler.post {
+                if (requestedAtByUtterance.isEmpty()) speakingStateListener?.invoke(false)
+            }
         }
     }
 
@@ -186,6 +238,7 @@ class TtsManager(context: Context) {
     fun stop() {
         pendingUtterance = null
         tts?.stop()
+        mainHandler.post { speakingStateListener?.invoke(false) }
     }
 
     fun shutdown() {
@@ -201,6 +254,8 @@ class TtsManager(context: Context) {
             requestedAtByUtterance.clear()
             startedAtByUtterance.clear()
             completionByUtterance.clear()
+            speakingStateListener?.invoke(false)
+            speakingStateListener = null
         }
     }
 
@@ -212,6 +267,8 @@ class TtsManager(context: Context) {
 
     companion object {
         private const val TAG = "SathiTts"
-        const val DEFAULT_SPEECH_RATE = 0.85f
+        const val DEFAULT_SPEECH_RATE = 1.0f
+        const val NEPALI_SPEECH_RATE = 1.1f
+        const val ENGLISH_SPEECH_RATE = 0.98f
     }
 }

@@ -81,4 +81,27 @@
     <string name="contact_match_error">I could not read your contacts. You can type the name or try again.</string>
     <string name="contact_permission_denied">Contacts access was not granted. You can keep using the name you said or type a name.</string>
     <string name="contact_number_ending">Number ending in %1$s</string>
+
+    <!-- Phase 2: Always-on Nepali Voice Service & Bubble -->
+    <string name="voice_service_label">Sahayogi Sathi Voice Listener</string>
+    <string name="voice_notification_channel_name">Hands-free voice listener</string>
+    <string name="voice_notification_channel_desc">Keeps the Sahayogi Sathi voice bubble ready for wake words like Babu or Sathi.</string>
+    <string name="voice_notification_title">Sahayogi Sathi is ready</string>
+    <string name="voice_notification_idle">Listening for “Babu” or “Sathi”</string>
+    <string name="voice_notification_active">Listening for your request…</string>
+    <string name="voice_notification_confirming">Waiting for “Ho” or “Hoina”</string>
+    <string name="voice_notification_guiding">Guiding you — say “Rok” to stop</string>
+    <string name="voice_notification_muted">Voice listener is paused</string>
+    <string name="voice_notification_action_mute">Pause</string>
+    <string name="voice_notification_action_resume">Resume</string>
+    <string name="voice_notification_action_stop">Stop</string>
+    <string name="voice_boot_missing_perm_title">Finish Sahayogi Sathi setup</string>
+    <string name="voice_boot_missing_perm_body">Open the app to allow Microphone and Display over other apps so the voice bubble can start automatically.</string>
+    <string name="voice_bubble_card_title">Hands-Free Voice Bubble</string>
+    <string name="voice_bubble_card_running">Active — say “Babu” anytime, even outside the app.</string>
+    <string name="voice_bubble_card_stopped">Stopped — start to keep the floating voice bubble listening.</string>
+    <string name="voice_bubble_card_missing_perms">Needs Microphone and Display over other apps permissions.</string>
+    <string name="voice_bubble_start">Start Voice Bubble</string>
+    <string name="voice_bubble_stop">Stop Voice Bubble</string>
+    <string name="home_start_youtube_bhajan">Try YouTube Bhajan guide</string>
 </resources>

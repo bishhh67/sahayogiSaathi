@@ -50,6 +50,8 @@ private enum class PermissionBadgeState {
 fun SettingsScreen(
     permissionStatus: PermissionStatus,
     microphoneGranted: Boolean,
+    isVoiceServiceRunning: Boolean,
+    onToggleVoiceService: () -> Unit,
     onBack: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenOverlay: () -> Unit,
@@ -139,6 +141,79 @@ fun SettingsScreen(
                         if (permissionStatus.batteryOptimizationIgnored) R.string.action_manage else R.string.action_open_settings,
                     ),
                     onAction = onOpenBattery,
+                )
+                VoiceBubbleServiceCard(
+                    isRunning = isVoiceServiceRunning,
+                    hasRequiredPermissions = microphoneGranted && permissionStatus.overlayGranted,
+                    onToggle = onToggleVoiceService,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceBubbleServiceCard(
+    isRunning: Boolean,
+    hasRequiredPermissions: Boolean,
+    onToggle: () -> Unit,
+) {
+    val badgeState = when {
+        isRunning -> PermissionBadgeState.READY
+        hasRequiredPermissions -> PermissionBadgeState.VERIFY
+        else -> PermissionBadgeState.NEEDED
+    }
+    val descriptionRes = when {
+        isRunning -> R.string.voice_bubble_card_running
+        hasRequiredPermissions -> R.string.voice_bubble_card_stopped
+        else -> R.string.voice_bubble_card_missing_perms
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_mic),
+                    contentDescription = stringResource(R.string.voice_bubble_card_title),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(30.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.voice_bubble_card_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                PermissionStatusBadge(badgeState)
+            }
+            Text(
+                text = stringResource(descriptionRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = onToggle,
+                enabled = isRunning || hasRequiredPermissions,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (isRunning) R.string.voice_bubble_stop else R.string.voice_bubble_start,
+                    ),
+                    style = MaterialTheme.typography.titleMedium,
                 )
             }
         }

@@ -1,5 +1,6 @@
 package com.example.sahayogi_sathi.engine
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -61,6 +62,7 @@ data class GuideSessionState(
 object GuideOrchestrator {
 
     private const val TAG = "SathiOrchestrator"
+    private const val PREFER_NEPALI_SPEECH = true
     private const val PRE_AUTOFILL_HIGHLIGHT_DELAY_MS = 550L
     private const val POST_AUTOFILL_REFRESH_DELAY_MS = 500L
 
@@ -70,8 +72,11 @@ object GuideOrchestrator {
 
     private var appContext: Context? = null
     private var ttsManager: TtsManager? = null
+    private var serviceTtsManager: TtsManager? = null
     private var activeFlow: TaskFlow? = null
+    private var activeFlowKind: ActiveFlowKind = ActiveFlowKind.WHATSAPP_CALL
     private var activeContactName: String = "Kevin"
+    private var activeQueryText: String = "bhajan"
     private var activeGoalText: String = ""
     private var launcherPackages: Set<String> = emptySet()
     private var engineState = RuleEngineState()
@@ -88,8 +93,130 @@ object GuideOrchestrator {
     private val _state = MutableStateFlow(GuideSessionState())
     val state: StateFlow<GuideSessionState> = _state.asStateFlow()
 
+    private enum class ActiveFlowKind {
+        WHATSAPP_CALL,
+        YOUTUBE_SEARCH_PLAY,
+    }
+
+    private fun activeTts(): TtsManager? = serviceTtsManager ?: ttsManager
+
+    private fun navigateHome(): Boolean {
+        val service = SathiAccessibilityService.instance ?: return false
+        return try {
+            val succeeded = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            Log.i(TAG, "GLOBAL_ACTION_HOME result=$succeeded")
+            succeeded
+        } catch (e: Exception) {
+            Log.w(TAG, "GLOBAL_ACTION_HOME failed: ${e.message}")
+            false
+        }
+    }
+
     fun attachTts(manager: TtsManager) {
         ttsManager = manager
+    }
+
+    fun attachServiceTts(manager: TtsManager) {
+        serviceTtsManager = manager
+    }
+
+    fun detachServiceTts(manager: TtsManager) {
+        if (serviceTtsManager === manager) {
+            serviceTtsManager = null
+        }
+    }
+
+    fun performGlobalBack(): Boolean {
+        val service = SathiAccessibilityService.instance ?: return false
+        return try {
+            val ok = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            Log.i(TAG, "GLOBAL_ACTION_BACK result=$ok")
+            ok
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed GLOBAL_ACTION_BACK: ${e.message}")
+            false
+        }
+    }
+
+    fun startYouTubeSearchPlay(
+        context: Context,
+        query: String,
+        goToHome: Boolean = true,
+    ): Boolean {
+        val cleanedQuery = com.example.sahayogi_sathi.voice.EnglishSearchNormalizer
+            .toEnglishQuery(query)
+            .ifEmpty { "bhajan" }
+        val appCtx = context.applicationContext
+        appContext = appCtx
+
+        val flow = try {
+            TaskFlowLoader.loadFromAssets(
+                context = appCtx,
+                assetPath = TaskFlowLoader.YOUTUBE_SEARCH_PLAY_ASSET,
+                parameters = mapOf("query" to cleanedQuery),
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load YouTube flow asset: ${e.message}", e)
+            _state.value = GuideSessionState(
+                statusMessage = "Could not start YouTube guidance. Please try again.",
+            )
+            return false
+        }
+
+        stopInternal(hideOverlay = true, stopSpeech = false)
+
+        activeFlow = flow
+        activeFlowKind = ActiveFlowKind.YOUTUBE_SEARCH_PLAY
+        activeQueryText = cleanedQuery
+        activeGoalText = "Search and play $cleanedQuery on YouTube."
+        launcherPackages = discoverLauncherPackages(appCtx)
+        engineState = RuleEngineState()
+        deviationDetector.reset()
+        lastSpokenKey = null
+        lastExpectedStepId = null
+
+        val intro = GuideSpeech.introYouTube(cleanedQuery, PREFER_NEPALI_SPEECH)
+        _state.value = GuideSessionState(
+            isRunning = true,
+            isCompleted = false,
+            isRecovering = false,
+            flowTitle = flow.title,
+            contactName = cleanedQuery,
+            currentInstruction = intro,
+            statusMessage = "Guided YouTube mode active for \"$cleanedQuery\".",
+            autofillStatus = null,
+            recoverySource = null,
+            recoveryReason = null,
+        )
+        activeTts()?.speak(intro)
+
+        snapshotCollectorJob = scope.launch {
+            SathiAccessibilityService.latestSnapshot.collect { snapshot ->
+                if (snapshot != null && _state.value.isRunning) {
+                    onSnapshot(snapshot)
+                }
+            }
+        }
+        systemPanelCollectorJob = scope.launch {
+            SathiAccessibilityService.isNotificationShadeOpen.collect(::onNotificationPanelChanged)
+        }
+
+        // Use AccessibilityService for navigation because this can be invoked while the app is backgrounded.
+        if (goToHome) {
+            if (!navigateHome()) {
+                stopInternal(hideOverlay = true, stopSpeech = false)
+                _state.value = _state.value.copy(
+                    isRunning = false,
+                    isRecovering = false,
+                    statusMessage = "Could not navigate to Home. Check that Accessibility Service is enabled.",
+                )
+                return false
+            }
+        } else {
+            SathiAccessibilityService.instance?.captureSnapshotNow()
+        }
+
+        return true
     }
 
     fun startWhatsAppVideoCall(
@@ -97,7 +224,9 @@ object GuideOrchestrator {
         contactName: String,
         goToHome: Boolean = true,
     ): Boolean {
-        val cleanedContact = contactName.trim().ifEmpty { "Kevin" }
+        val cleanedContact = com.example.sahayogi_sathi.voice.EnglishSearchNormalizer
+            .toEnglishContact(contactName)
+            .ifEmpty { "Kevin" }
         val appCtx = context.applicationContext
         appContext = appCtx
 
@@ -119,6 +248,7 @@ object GuideOrchestrator {
         stopInternal(hideOverlay = true, stopSpeech = false)
 
         activeFlow = flow
+        activeFlowKind = ActiveFlowKind.WHATSAPP_CALL
         activeContactName = cleanedContact
         activeGoalText = "Video call $cleanedContact on WhatsApp."
         launcherPackages = discoverLauncherPackages(appCtx)
@@ -127,7 +257,7 @@ object GuideOrchestrator {
         lastSpokenKey = null
         lastExpectedStepId = null
 
-        val intro = "Let's call $cleanedContact on WhatsApp."
+        val intro = GuideSpeech.introWhatsApp(cleanedContact, PREFER_NEPALI_SPEECH)
         _state.value = GuideSessionState(
             isRunning = true,
             isCompleted = false,
@@ -140,7 +270,7 @@ object GuideOrchestrator {
             recoverySource = null,
             recoveryReason = null,
         )
-        ttsManager?.speak(intro)
+        activeTts()?.speak(intro)
 
         snapshotCollectorJob = scope.launch {
             SathiAccessibilityService.latestSnapshot.collect { snapshot ->
@@ -154,14 +284,14 @@ object GuideOrchestrator {
         }
 
         if (goToHome) {
-            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_HOME)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            try {
-                appCtx.startActivity(homeIntent)
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not jump to Home screen: ${e.message}")
+            if (!navigateHome()) {
+                stopInternal(hideOverlay = true, stopSpeech = false)
+                _state.value = _state.value.copy(
+                    isRunning = false,
+                    isRecovering = false,
+                    statusMessage = "Could not navigate to Home. Check that Accessibility Service is enabled.",
+                )
+                return false
             }
         } else {
             SathiAccessibilityService.instance?.captureSnapshotNow()
@@ -174,7 +304,7 @@ object GuideOrchestrator {
     fun repeatCurrentInstruction() {
         val instruction = _state.value.currentInstruction
         if (instruction.isNotBlank()) {
-            ttsManager?.speak(instruction)
+            activeTts()?.speak(instruction)
         }
     }
 
@@ -203,7 +333,7 @@ object GuideOrchestrator {
         activeFlow = null
         deviationDetector.reset()
         if (hideOverlay) OverlayManager.hide()
-        if (stopSpeech) ttsManager?.stop()
+        if (stopSpeech) activeTts()?.stop()
     }
 
     private fun onSnapshot(snapshot: UiScreenSnapshot) {
@@ -245,15 +375,26 @@ object GuideOrchestrator {
             return
         }
 
-        // 2. Evaluate happy-path Rule Engine
+        // 2. Evaluate happy-path Rule Engine (or YouTubeGuideFlow)
         val ruleStartedAtMs = SystemClock.elapsedRealtime()
-        val decision = RuleEngine.evaluate(
-            snapshot = snapshot,
-            flow = flow,
-            contactName = activeContactName,
-            launcherPackages = launcherPackages,
-            state = engineState,
-        )
+        val decision = when (activeFlowKind) {
+            ActiveFlowKind.WHATSAPP_CALL -> RuleEngine.evaluate(
+                snapshot = snapshot,
+                flow = flow,
+                contactName = activeContactName,
+                launcherPackages = launcherPackages,
+                state = engineState,
+                preferNepali = PREFER_NEPALI_SPEECH,
+            )
+            ActiveFlowKind.YOUTUBE_SEARCH_PLAY -> YouTubeGuideFlow.evaluate(
+                snapshot = snapshot,
+                flow = flow,
+                query = activeQueryText,
+                state = YouTubeGuideFlow.fromRuleState(engineState),
+                launcherPackages = launcherPackages,
+                preferNepali = PREFER_NEPALI_SPEECH,
+            )
+        }
         if (BuildConfig.DEBUG) {
             val decisionName = when (decision) {
                 is RuleDecision.ShowGuide -> "show_guide:${decision.step.id}"
@@ -332,7 +473,12 @@ object GuideOrchestrator {
             is RuleDecision.Completed -> {
                 engineState = decision.updatedState
                 OverlayManager.hide()
-                ttsManager?.speak(decision.speakText)
+                activeTts()?.speak(decision.speakText)
+                val completedMessage = if (activeFlowKind == ActiveFlowKind.YOUTUBE_SEARCH_PLAY) {
+                    "Completed! Video playing on YouTube."
+                } else {
+                    "Completed! Video call started."
+                }
                 _state.value = _state.value.copy(
                     isRunning = false,
                     isCompleted = true,
@@ -340,7 +486,7 @@ object GuideOrchestrator {
                     currentStepId = "completed",
                     currentInstruction = decision.speakText,
                     currentPackage = snapshot.packageName,
-                    statusMessage = "Completed! Video call started.",
+                    statusMessage = completedMessage,
                 )
                 stopInternal(hideOverlay = false, stopSpeech = false)
             }
@@ -355,13 +501,13 @@ object GuideOrchestrator {
         if (panelOpen) {
             OverlayManager.hideHighlight()
             appContext?.let(OverlayManager::showNotificationPanelSwipeUp)
-            val instruction = "The notification panel is open. Swipe up from the bottom of the screen to close it. I will continue from where we left off."
+            val instruction = GuideSpeech.notificationPanelOpen(PREFER_NEPALI_SPEECH)
             _state.value = _state.value.copy(
                 currentInstruction = instruction,
                 statusMessage = "Paused while the notification panel is open.",
                 isPausedForSystemPanel = true,
             )
-            ttsManager?.speak(instruction)
+            activeTts()?.speak(instruction)
         } else {
             OverlayManager.clearNotificationPanelSwipeUp()
             _state.value = _state.value.copy(
@@ -385,15 +531,19 @@ object GuideOrchestrator {
         }
     }
 
+    private fun activeTargetAppLabel(): String =
+        if (activeFlowKind == ActiveFlowKind.YOUTUBE_SEARCH_PLAY) "YouTube" else "WhatsApp"
+
     private fun triggerRecovery(context: Context, deviation: DeviationEvent) {
         recoveryJob?.cancel()
-        Log.i(TAG, "Deviation detected (${deviation.type})")
+        val appLabel = activeTargetAppLabel()
+        Log.i(TAG, "Deviation detected (${deviation.type}) while guiding $appLabel")
 
         val lastInstruction = _state.value.currentInstruction
         _state.value = _state.value.copy(
             isRecovering = true,
             currentPackage = deviation.actualPackage,
-            statusMessage = "You left WhatsApp. Finding the best way back…",
+            statusMessage = "You left $appLabel. Finding the best way back…",
             recoveryReason = deviation.reason,
         )
 
@@ -402,6 +552,7 @@ object GuideOrchestrator {
                 goal = activeGoalText,
                 deviation = deviation,
                 lastInstruction = lastInstruction,
+                preferNepali = PREFER_NEPALI_SPEECH,
             )
             if (!_state.value.isRunning) return@launch
             applyRecoveryAction(context, deviation.snapshot, result.action, result.source)
@@ -433,7 +584,7 @@ object GuideOrchestrator {
 
             RecoveryStatus.DONE -> {
                 OverlayManager.hide()
-                ttsManager?.speak(action.speak)
+                activeTts()?.speak(action.speak)
                 _state.value = _state.value.copy(
                     isRunning = false,
                     isCompleted = true,
@@ -447,34 +598,36 @@ object GuideOrchestrator {
 
             RecoveryStatus.CANNOT_HELP -> {
                 OverlayManager.hide()
-                ttsManager?.speak(action.speak)
+                activeTts()?.speak(action.speak)
                 _state.value = _state.value.copy(
                     isRecovering = true,
                     currentInstruction = action.speak,
                     recoverySource = source,
                     recoveryReason = action.reason,
-                    statusMessage = "Recovery paused — tap Stop or return to WhatsApp.",
+                    statusMessage = "Recovery paused — tap Stop or return to ${activeTargetAppLabel()}.",
                 )
             }
 
             RecoveryStatus.RECOVER -> {
-                val wantsBackGuidance = action.speak.contains("back", ignoreCase = true)
+                val wantsBackGuidance = action.speak.contains("back", ignoreCase = true) ||
+                    action.speak.contains("ब्याक") ||
+                    action.speak.contains("पछाडि")
                 val spokenText = if (wantsBackGuidance) {
                     when (NavigationModeDetector.detect(context)) {
                         NavigationMode.GESTURAL -> {
                             OverlayManager.showBackGesture(context)
-                            "Swipe from the left edge of the screen toward the middle to go back."
+                            GuideSpeech.backGesture(PREFER_NEPALI_SPEECH)
                         }
                         NavigationMode.BUTTONS,
                         NavigationMode.UNKNOWN -> {
                             val backBounds = SathiAccessibilityService.instance?.findSystemBackButtonBounds()
                             if (backBounds != null) {
                                 OverlayManager.showHighlight(context, backBounds)
-                                "Tap the highlighted Back button in the navigation bar to return."
+                                GuideSpeech.backButtonHighlighted(PREFER_NEPALI_SPEECH)
                             } else {
                                 Log.w(TAG, "System Back bounds unavailable; showing the navigation-bar hint")
                                 OverlayManager.showBackButtonHint(context)
-                                "Tap the Back button in the navigation bar to return."
+                                GuideSpeech.backButtonHint(PREFER_NEPALI_SPEECH)
                             }
                         }
                     }
@@ -499,7 +652,7 @@ object GuideOrchestrator {
                 }
 
                 lastSpokenKey = "recover_${action.reason}_$spokenText"
-                ttsManager?.speak(spokenText)
+                activeTts()?.speak(spokenText)
 
                 _state.value = _state.value.copy(
                     isRecovering = true,
@@ -507,7 +660,7 @@ object GuideOrchestrator {
                     currentInstruction = spokenText,
                     recoverySource = source,
                     recoveryReason = action.reason.ifBlank { _state.value.recoveryReason },
-                    statusMessage = "Guiding you back to WhatsApp.",
+                    statusMessage = "Guiding you back to ${activeTargetAppLabel()}.",
                 )
 
                 // If LLM explicitly requested autofilling a visible search field
@@ -539,6 +692,16 @@ object GuideOrchestrator {
             when (result) {
                 is AutofillResult.Success -> {
                     Log.i(TAG, "Smart search autofill succeeded via ${result.method}")
+                    if (activeFlowKind == ActiveFlowKind.YOUTUBE_SEARCH_PLAY) {
+                        val submitted = AccessibilityActionExecutor.submitSearchWithImeEnter(
+                            service = service,
+                            targetSnapshot = targetNode,
+                        )
+                        if (submitted) {
+                            engineState = engineState.copy(youtubeSearchSubmitted = true)
+                            Log.i("SathiYouTubeGuide", "Auto-submitted YouTube search for '$query'")
+                        }
+                    }
                     _state.value = _state.value.copy(
                         autofillStatus = "Typed \"$query\" in the search bar.",
                     )
@@ -553,7 +716,7 @@ object GuideOrchestrator {
                     _state.value = _state.value.copy(
                         autofillStatus = "Search opened; please type \"$query\".",
                     )
-                    ttsManager?.speak("I opened the search bar. Please type $query.")
+                    activeTts()?.speak(GuideSpeech.searchOpenedTypeManually(query, PREFER_NEPALI_SPEECH))
                 }
 
                 is AutofillResult.Failed -> {
@@ -561,7 +724,7 @@ object GuideOrchestrator {
                     _state.value = _state.value.copy(
                         autofillStatus = "Please tap the blinking search bar and type \"$query\".",
                     )
-                    ttsManager?.speak("Please tap the blinking search bar and type $query.")
+                    activeTts()?.speak(GuideSpeech.searchAutofillFailed(query, PREFER_NEPALI_SPEECH))
                 }
             }
         }
@@ -592,7 +755,7 @@ object GuideOrchestrator {
     private fun speakIfNew(stepKey: String, text: String) {
         if (lastSpokenKey == stepKey) return
         lastSpokenKey = stepKey
-        ttsManager?.speak(text)
+        activeTts()?.speak(text)
     }
 
     private fun discoverLauncherPackages(context: Context): Set<String> {
